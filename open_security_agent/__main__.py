@@ -185,6 +185,8 @@ def main():
     asm.add_argument("--revision", help="commit or release being assessed")
     asm.add_argument("--scanner", action="append", default=[], metavar="TOOL=FILE",
                      help=f"also import a scanner export ({', '.join(assess.SCANNERS)}); repeatable")
+    asm.add_argument("--action-pins", action="store_true",
+                     help="also flag third-party workflow actions not pinned to a full commit SHA")
     asm.add_argument("--lang", choices=("en", "pt"), default="en")
     frep = commands.add_parser("findings-report", help="render the HTML findings report from an assessment.json")
     frep.add_argument("assessment", type=Path)
@@ -362,7 +364,8 @@ def main():
             if not sep or not path:
                 parser.error("--scanner expects TOOL=FILE")
             exports.append((tool, read_bounded(Path(path))))
-        report = assess.assess(args.scope, name=args.name, revision=args.revision, scanner_exports=exports)
+        report = assess.assess(args.scope, name=args.name, revision=args.revision, scanner_exports=exports,
+                               action_pins=args.action_pins)
         out.mkdir(parents=True, exist_ok=True)
         _write(out / "assessment.json", json.dumps(report, indent=2, ensure_ascii=False))
         _write(out / "findings-report.html", html_reports.findings_report(report, args.lang))

@@ -8,8 +8,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (__version__, crypto_inventory, discover, finding, manifests, route_audit, sigma_check,
-               skill_audit, taint_slice)
+from . import (__version__, crypto_inventory, discover, finding, github_actions, manifests, route_audit,
+               sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
 
 SCHEMA = "open-security-agent/assessment@1"
@@ -146,6 +146,14 @@ def _manifests(collector, report):
                         "guidance": row.get("guidance")})
 
 
+def _workflows(collector, report):
+    for f in report["findings"]:
+        collector.add(
+            "github-actions", "unpinned-action", f["severity"], (f["path"], f["pointer"]),
+            cwe=f["cwe"], path=f["path"], line=f["line"], title_detail=f["observed"],
+            detail={"pointer": f["pointer"], "guidance": f["guidance"]})
+
+
 def _skills(collector, report):
     for f in report["findings"]:
         collector.add(
@@ -173,7 +181,7 @@ def _scanner(collector, tool, report):
             detail={"rule": f.get("rule"), "component": f.get("component") or None})
 
 
-def assess(scope, *, name=None, revision=None, scanner_exports=()):
+def assess(scope, *, name=None, revision=None, scanner_exports=(), action_pins=False):
     """Run the static analyzers on `scope` and return one normalized assessment."""
     root = Path(scope)
     if is_link(root) or not root.is_dir():
@@ -199,6 +207,10 @@ def assess(scope, *, name=None, revision=None, scanner_exports=()):
     k8s = manifests.review_directory(root)
     record("review-manifests", k8s, "files_read")
     _manifests(collector, k8s)
+    if action_pins:
+        workflows = github_actions.audit_workflows(root)
+        record("github-actions", workflows)
+        _workflows(collector, workflows)
     agent_paths = _agent_config_paths(root)
     skills = skill_audit.audit_skills_directory(root, only=agent_paths) if agent_paths else None
     if skills is not None:
