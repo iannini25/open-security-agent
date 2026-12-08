@@ -30,3 +30,4 @@ description: "Plan and run an authorized penetration test: scope, recon, enumera
 - [Architecture of a safe autonomous penetration-testing agent](references/offensive-autonomous-pentest-agent-architecture.md)
 - [White-box reachability analysis, hypothesis task trees and disproof gates](references/offensive-white-box-reachability-hypothesis-trees.md)
 - [Using public offensive-security reference corpora responsibly](references/offensive-reference-corpora.md)
+- [From advisory to proof: N-day research without false positives](references/offensive-advisory-to-proof.md)

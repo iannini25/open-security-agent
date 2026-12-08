@@ -17,3 +17,4 @@ description: "Validate approved corrections and separately assess detection cove
 - [Residual risk reports, retests and coverage metrics](references/governance-evidence-reporting.md)
 - [Ransomware resilience and incident response](references/detection-ransomware-resilience-incident-response.md)
 - [Agentic SOC triage: OCSF alert fusion, hash-chained ledgers and human-gated containment](references/detection-agentic-soc-alert-fusion-and-auto-defense.md)
+- [Telemetry for every offensive step: what a defender must see](references/detection-offensive-step-telemetry.md)
