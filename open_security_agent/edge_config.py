@@ -184,15 +184,15 @@ def analyze_tree(tree, path):
         listens = " ".join(" ".join(d["args"]) for d in _directives(server, "listen"))
         tls = bool(re.search(r"\bssl\b|\b443\b|\bquic\b", listens)) or bool(_effective("ssl_certificate", *scopes))
 
-        trusted = []
+        real_ip_ranges = []
         for directive in _effective("set_real_ip_from", *scopes):
-            trusted.extend(_public_ranges(directive["args"]))
+            real_ip_ranges.extend(_public_ranges(directive["args"]))
         header = _effective("real_ip_header", *scopes)
         verify = _effective("ssl_verify_client", *scopes)
         locked = any(d["args"][:1] in (["on"], ["optional"]) for d in verify)
-        if trusted and header and not locked:
+        if real_ip_ranges and header and not locked:
             findings.append(_finding("trusted-proxy-header-spoofable", header[0],
-                                     f"real_ip_header {' '.join(header[0]['args'])}; set_real_ip_from {', '.join(trusted[:4])}"))
+                                     f"real_ip_header {' '.join(header[0]['args'])}; set_real_ip_from {', '.join(real_ip_ranges[:4])}"))
             acl = [d for scope in (server, *[c for c in server["children"] if c["name"] == "location"])
                    for d in _directives(scope, "allow")]
             if acl:
