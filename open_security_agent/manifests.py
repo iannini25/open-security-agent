@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import finding, review
 from .inputs import is_link, read_scoped
 
@@ -113,7 +114,7 @@ def review_directory(scope, *, profile="linux-policy", image_digests=False, read
     unsupported_kinds, rejected, objects, entries = {}, [], [], []
     by_rule, files_read, rows, candidates = {}, 0, 0, 0
     limits = set()
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not is_link(current_path / d))
         for filename in sorted(filenames):

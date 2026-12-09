@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_inventory, finding
 from .inputs import is_link, read_scoped
 
@@ -79,7 +80,8 @@ def _neighbourhood_guard_states(routes):
     app_level = {}
     for route in routes:
         key = route["neighbourhood"]
-        guarded[key] = guarded.get(key, False) or bool(route["guards"])
+        # A sibling that reads the caller's identity is auth-aware and sets the same expectation as a guard.
+        guarded[key] = guarded.get(key, False) or bool(route["guards"]) or bool(route.get("_identity_read"))
         app_level[key] = app_level.get(key, False) or route["_app_level_guard"]
     return guarded, app_level
 
@@ -122,7 +124,8 @@ def _join_prefix(prefix, path):
     return "/" + "/".join(p for p in (prefix.strip("/"), path.strip("/")) if p)
 
 
-def _python_routes(tree, rel):
+def _python_routes(tree, rel, known=None, text=""):
+    known = known or ProjectGuards()
     routes = []
     router_prefixes = {}
     router_guards = {}
@@ -181,8 +184,8 @@ def _python_routes(tree, rel):
             base, attr, call = _decorator_parts(deco)
             if attr and (_method_label(attr) or attr.lower() in ("route", "api_route", "websocket", "websocket_route")):
                 continue
-            text = _guard_text(deco)
-            if GUARD_TOKEN.search(text) and not PUBLIC_TOKEN.search(text):
+            deco_text = _guard_text(deco)
+            if (GUARD_TOKEN.search(deco_text) or _calls(deco_text + "(") & known.guards) and not PUBLIC_TOKEN.search(deco_text):
                 guards.append(attr or "guard")
         if dependencies_guard:
             guards.append("dependencies=Depends")
@@ -196,10 +199,20 @@ def _python_routes(tree, rel):
         for default in node.args.defaults + node.args.kw_defaults:
             if default is not None and GUARD_TOKEN.search(_guard_text(default)) and not PUBLIC_TOKEN.search(_guard_text(default)):
                 guards.append("Depends")
+        for default in node.args.defaults + node.args.kw_defaults:
+            if default is not None and _calls(_guard_text(default)) & known.guards:
+                guards.append("Depends")
+        body_text = (ast.get_source_segment(text, node) or "") if text else ""
+        if not guards and body_text:
+            label = known.label(body_text)
+            if label:
+                guards.append(label)
         public = any(PUBLIC_TOKEN.search(_guard_text(d)) for d in node.decorator_list)
         for method in dict.fromkeys(methods):
-            routes.append(_route("python", method, full_path, node.name, rel, node.lineno,
-                                  sorted(set(guards)), _resource_key("python", full_path, obj or "app", rel), public))
+            route = _route("python", method, full_path, node.name, rel, node.lineno,
+                           sorted(set(guards)), _resource_key("python", full_path, obj or "app", rel), public)
+            route["_identity_read"] = known.reads_identity(body_text) if body_text else True
+            routes.append(route)
     # Django urlpatterns: path("x/", view) / re_path(r"^x$", view)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -328,7 +341,8 @@ def _js_string_first(arg):
     return match.group(2) if match else None
 
 
-def _js_routes(text, rel):
+def _js_routes(text, rel, known=None):
+    known = known or ProjectGuards()
     routes = []
     app_level_guards = set()
     # Express / Fastify style: obj.method(path, ...middlewares, handler)
@@ -344,14 +358,23 @@ def _js_routes(text, rel):
                 app_level_guards.add(obj)
             continue
         path = _js_string_first(args[0]) if args else None
+        if path is None or not (path.startswith("/") or path == "*") or len(args) < 2:
+            continue  # `map.get("key")`, `headers.get("authorization")`, `prisma.x.delete({...})` are not routes
         middlewares = args[1:] if len(args) > 1 else []
-        guard_mw = [m[:40] for m in middlewares if GUARD_TOKEN.search(m)]
+        guard_mw = [m[:40] for m in middlewares[:-1] if GUARD_TOKEN.search(m) or known.label(m)]
+        if middlewares and not guard_mw:
+            handler_label = known.label(middlewares[-1])
+            if handler_label:
+                guard_mw.append(handler_label)
+        handler_reads = known.reads_identity(" ".join(middlewares)) if middlewares else None
         public = any(PUBLIC_TOKEN.search(m) for m in middlewares)
         deny = any(DENY_TOKEN.search(m) for m in middlewares)
         if deny:
             guard_mw.append("denyAll")
-        routes.append(_route("express", method, path, obj, rel, _line_of(text, match.start()),
-                             sorted(set(guard_mw)), _resource_key("express", path, obj, rel), public, app_obj=obj))
+        express_route = _route("express", method, path, obj, rel, _line_of(text, match.start()),
+                               sorted(set(guard_mw)), _resource_key("express", path, obj, rel), public, app_obj=obj)
+        express_route["_identity_read"] = handler_reads
+        routes.append(express_route)
     for route in routes:
         if route.get("_app_obj") in app_level_guards:
             route["_app_level_guard"] = True
@@ -362,11 +385,22 @@ def _js_routes(text, rel):
         route_path = _nextjs_route_path(rel)
         for match in NEXT_HANDLER_RE.finditer(text):
             method = match.group("method").upper()
-            body = _brace_block(text, match.end())
-            guards = ["inline-auth"] if (GUARD_TOKEN.search(body) or re.search(r"\b(?:getServerSession|auth\(\)|currentUser\()", body)) else []
-            routes.append(_route("nextjs", method, route_path, "route", rel,
-                                 _line_of(text, match.start()), guards,
-                                 _resource_key("nextjs", route_path, "app", rel), False))
+            body_start = match.end()
+            rest = text[body_start:body_start + 40].lstrip()
+            if rest.startswith("("):
+                paren = text.find("(", body_start)
+                params = _balanced(text, paren)
+                if params is not None:
+                    body_start = paren + len(params) + 2  # past `(req, { params })`, so `{ params }` is not the body
+            body = _brace_block(text, body_start)
+            # A wrapper such as `export const POST = withAdmin(async (req) => {...})` sits before the body.
+            head = text[match.end():match.end() + 200].split("{", 1)[0]
+            code = head + "\n" + body
+            label = known.label(code) or ("inline-auth" if GUARD_TOKEN.search(body) else None)
+            route = _route("nextjs", method, route_path, "route", rel, _line_of(text, match.start()),
+                           [label] if label else [], _resource_key("nextjs", route_path, "app", rel), False)
+            route["_identity_read"] = known.reads_identity(code)
+            routes.append(route)
     return routes
 
 
@@ -741,6 +775,147 @@ def _go_guard_labels(arguments):
 
 # --------------------------------------------------------------------------- shared
 
+# --------------------------------------------------------------------------- project guards
+#
+# Projects rarely name their authorization helpers after a framework: `recusarSeNaoAdmin`, `requireOwner`,
+# `getMobileSession` then `if (!s) return 401`. Matching only GUARD_TOKEN made every such route look
+# unguarded (149 of 149 on one pilot). The guard set is learned from the code itself instead:
+#   identity function: reads a session or token, or calls an identity function;
+#   guard function:    calls a guard function, or reads identity and denies (401/403, redirect to login).
+# Both close over calls between functions. A name counts only when every definition of it qualifies, so a
+# like-named helper elsewhere cannot silence a real gap.
+
+IDENTITY_CALL = re.compile(
+    r"\b(?:getServerSession|unstable_getServerSession|getSession|getIronSession|currentUser|auth|getAuth"
+    r"|getToken|getUser|verifyJwt|verifyToken|jwtVerify|validateRequest|requireUser|requireSession"
+    r"|get_current_user|get_current_active_user|current_user|login_user|decode_token|verify_jwt)\s*\("
+    r"|\bjwt\.(?:verify|decode)\s*\(|\bjose\.\w*[Vv]erify|\bheaders\(\)\s*\.get\(\s*['\"`]authorization"
+    r"|\.headers(?:\.get\(\s*|\[\s*)['\"`]authorization|\bcookies\(\)\s*\.get\(|\brequest\.user\b|\bg\.user\b"
+    r"|\bcurrent_user\b|\breq\.(?:user|session|auth)\b|\bsession\s*\[",
+    re.I,
+)
+DENY_RESPONSE = re.compile(
+    r"status(?:_code)?\s*[:=]\s*40[13]\b|\bHTTP_40[13]|\b(?:abort|res\.status|reply\.code|\.status)\s*\(\s*40[13]\b"
+    r"|\b(?:Unauthorized|Forbidden|NotAuthenticated|AuthenticationFailed|PermissionDenied|AccessDenied)\w*"
+    r"|\bunauthorized\s*\(|\bforbidden\s*\(|\bredirect\s*\(\s*['\"`][^'\"`]{0,60}(?:login|signin|sign-in|entrar|auth)"
+    r"|\bthrow\s+new\s+\w*(?:Auth|Permission|Forbidden|Unauthori[sz]ed)\w*",
+    re.I,
+)
+JS_FUNC_DEF = re.compile(
+    r"(?:^|[\s;{}(,])(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(?P<a>[A-Za-z_$][\w$]*)\s*\("
+    r"|(?:^|[\s;{}])(?:export\s+)?(?:const|let|var)\s+(?P<b>[A-Za-z_$][\w$]*)\s*(?::[^=\n]{0,120})?=\s*"
+    r"(?:async\s*)?(?:function\b[^({]*\(|\([^()]{0,300}\)\s*(?::[^=\n]{0,120})?=>|[A-Za-z_$][\w$]*\s*=>)",
+    re.M,
+)
+CALLED_NAME = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(")
+MAX_LEARN_ROUNDS = 6
+# Route handlers themselves (`export async function POST`) and generic wrapper names must not become guards:
+# any other code calling `inner(` or `POST(` would then look guarded.
+NOT_A_GUARD_NAME = frozenset({"inner", "wrapper", "wrapped", "decorator", "decorated", "handler", "handle",
+                              "fn", "func", "callback", "cb", "main", "run", "default", "anonymous"})
+
+
+def _calls(body):
+    return set(CALLED_NAME.findall(body))
+
+
+def _js_definitions(text):
+    """(name, body) for each function declaration or function-valued const in a JS/TS module."""
+    found = []
+    for match in JS_FUNC_DEF.finditer(text):
+        name = match.group("a") or match.group("b")
+        found.append((name, _brace_block(text, match.end())))
+    return found
+
+
+def _py_definitions(tree, text):
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = ast.get_source_segment(text, node) or ""
+            found.append((node.name, body))
+    return found
+
+
+class ProjectGuards:
+    """Guard and identity helpers learned from the scanned code, plus names the operator declared."""
+
+    def __init__(self, declared=()):
+        self.declared = {name for name in declared if name}
+        self.guards = set(self.declared)
+        self.identity = set()
+
+    def learn(self, definitions):
+        by_name = {}
+        for name, body in definitions:
+            if name.upper() in HTTP_METHODS or name.lower() in NOT_A_GUARD_NAME:
+                continue
+            by_name.setdefault(name, []).append((body, _calls(body)))
+        for _ in range(MAX_LEARN_ROUNDS):
+            changed = False
+            for name, bodies in by_name.items():
+                if name not in self.identity and all(
+                        IDENTITY_CALL.search(body) or calls & self.identity or calls & self.guards
+                        for body, calls in bodies):
+                    self.identity.add(name)
+                    changed = True
+                if name not in self.guards and all(
+                        calls & self.guards or ((IDENTITY_CALL.search(body) or calls & self.identity)
+                                                and DENY_RESPONSE.search(body))
+                        for body, calls in bodies):
+                    self.guards.add(name)
+                    changed = True
+            if not changed:
+                break
+        self.learned = sorted(self.guards - self.declared)
+        return self
+
+    def label(self, text):
+        """A guard label when the code calls a project guard or reads identity and denies, else None."""
+        calls = _calls(text)
+        hit = sorted(calls & self.guards)
+        if hit:
+            return ("declared-guard:" if hit[0] in self.declared else "project-guard:") + hit[0]
+        if (IDENTITY_CALL.search(text) or calls & self.identity) and DENY_RESPONSE.search(text):
+            return "inline-auth"
+        return None
+
+    def reads_identity(self, text):
+        calls = _calls(text)
+        return bool(IDENTITY_CALL.search(text) or calls & self.identity or calls & self.guards)
+
+
+def declared_guards(root, extra=()):
+    """Guard names from --guards plus `[route-audit] guards = [...]` in `.osa.toml` at the scope root."""
+    names = [n.strip() for item in extra for n in str(item).split(",") if n.strip()]
+    config = Path(root) / ".osa.toml"
+    if config.is_file() and not is_link(config):
+        try:
+            import tomllib
+            data = tomllib.loads(config.read_text(encoding="utf-8"))
+            names.extend(str(n) for n in (data.get("route-audit") or {}).get("guards") or [] if str(n).strip())
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
+    return [n for n in dict.fromkeys(names) if re.fullmatch(r"[A-Za-z_$][\w$.]*", n)]
+
+
+NEXT_MATCHER = re.compile(r"\bmatcher\s*:\s*(\[[^\]]*\]|['\"`][^'\"`]+['\"`])")
+
+
+def _next_middleware_scope(text, known):
+    """Path prefixes a Next.js middleware.ts protects, when it reads identity and denies or redirects."""
+    if not (known.reads_identity(text) and (DENY_RESPONSE.search(text) or "redirect" in text)):
+        return []
+    match = NEXT_MATCHER.search(text)
+    if not match:
+        return ["/"]
+    prefixes = []
+    for raw in re.findall(r"['\"`]([^'\"`]+)['\"`]", match.group(1)):
+        prefix = re.split(r"[:(*]", raw, 1)[0].rstrip("/") or "/"
+        prefixes.append(prefix)
+    return prefixes
+
+
 def _route(framework, method, path, handler, rel, line, guards, neighbourhood, public, app_obj=None):
     return {
         "framework": framework,
@@ -756,26 +931,20 @@ def _route(framework, method, path, handler, rel, line, guards, neighbourhood, p
         "neighbourhood": neighbourhood,
         "_app_level_guard": False,
         "_app_obj": app_obj,
+        "_identity_read": None,  # None: the handler body was not read, so absence of identity is not shown
     }
 
 
-def audit_routes(scope, *, max_files=MAX_FILES):
-    """Extract a route table from a scoped repository and report neighbour-difference auth gaps."""
-    if not (1 <= max_files <= MAX_FILES):
-        raise ValueError(f"max_files must be between 1 and {max_files}")
-    root = Path(scope)
-    if is_link(root) or not root.is_dir():
-        raise ValueError("The declared scope must be a real directory")
-
-    routes = []
+def _collect_sources(root, max_files):
+    """Read every in-scope route-bearing source file once: (sources, skipped, files_scanned, manifest)."""
+    sources = []
     files_scanned = 0
     budgeted_scanned = 0
     java_scanned = 0
     manifest_entries = []
     skipped = {"binary": 0, "too-large": 0, "symlink": 0, "test-or-doc": 0, "generated-or-data": 0,
                "syntax-error": 0, "limit-reached": 0}
-
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d))
         for filename in sorted(filenames):
@@ -821,24 +990,73 @@ def audit_routes(scope, *, max_files=MAX_FILES):
             else:
                 budgeted_scanned += 1
             manifest_entries.append(f"{rel}:{hashlib.sha256(raw).hexdigest()}")
-            text = raw.decode("utf-8", "replace")
+            sources.append((rel, suffix, raw.decode("utf-8", "replace")))
+
+    return sources, skipped, files_scanned, manifest_entries
+
+
+def _learn(sources, skipped, declared):
+    known = ProjectGuards(declared)
+    definitions = []
+    trees = {}
+    for rel, suffix, text in sources:
+        if suffix == ".py":
             try:
-                if suffix == ".py":
-                    routes.extend(_python_routes(ast.parse(text), rel))
-                elif suffix == ".go":
-                    routes.extend(_go_routes(text, rel))
-                elif suffix == ".java":
-                    routes.extend(_java_routes(text, rel))
-                else:
-                    routes.extend(_js_routes(text, rel))
+                trees[rel] = ast.parse(text)
             except SyntaxError:
                 skipped["syntax-error"] += 1
-            if len(routes) > MAX_ROUTES:
-                skipped["limit-reached"] += 1
-                routes = routes[:MAX_ROUTES]
-                break
-        if len(routes) >= MAX_ROUTES:
+                continue
+            definitions.extend(_py_definitions(trees[rel], text))
+        elif suffix in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"):
+            definitions.extend(_js_definitions(text))
+    known.learn(definitions)
+    return known, trees
+
+
+def learn_guard_names(scope, *, max_files=MAX_FILES, guards=()):
+    """Guard helper names learned across a whole repository, for monorepo parts assessed one by one."""
+    root = Path(scope)
+    sources, skipped, _, _ = _collect_sources(root, max_files)
+    known, _ = _learn(sources, skipped, declared_guards(root, guards))
+    return sorted(known.guards)
+
+
+def audit_routes(scope, *, max_files=MAX_FILES, guards=()):
+    """Extract a route table from a scoped repository and report neighbour-difference auth gaps."""
+    if not (1 <= max_files <= MAX_FILES):
+        raise ValueError(f"max_files must be between 1 and {max_files}")
+    root = Path(scope)
+    if is_link(root) or not root.is_dir():
+        raise ValueError("The declared scope must be a real directory")
+
+    routes = []
+    sources, skipped, files_scanned, manifest_entries = _collect_sources(root, max_files)
+    # Pass 2: learn the project's own guard and identity helpers from every function in scope.
+    known, trees = _learn(sources, skipped, declared_guards(root, guards))
+
+    # Pass 3: route tables, now that a call to `recusarSeNaoAdmin(...)` is recognisable as a guard.
+    middleware_prefixes = []
+    for rel, suffix, text in sources:
+        if suffix == ".py":
+            if rel in trees:
+                routes.extend(_python_routes(trees[rel], rel, known, text))
+        elif suffix == ".go":
+            routes.extend(_go_routes(text, rel))
+        elif suffix == ".java":
+            routes.extend(_java_routes(text, rel))
+        else:
+            if re.search(r"(?:^|/)(?:src/)?middleware\.[cm]?[jt]s$", rel):
+                middleware_prefixes.extend(_next_middleware_scope(text, known))
+            routes.extend(_js_routes(text, rel, known))
+        if len(routes) > MAX_ROUTES:
+            skipped["limit-reached"] += 1
+            routes = routes[:MAX_ROUTES]
             break
+    for route in routes:
+        if route["framework"] == "nextjs" and route["path"] and any(
+                prefix == "/" or route["path"] == prefix or route["path"].startswith(prefix + "/")
+                for prefix in middleware_prefixes):
+            route["_app_level_guard"] = True
 
     guarded_neigh, app_level_neigh = _neighbourhood_guard_states(routes)
     findings = []
@@ -853,10 +1071,15 @@ def audit_routes(scope, *, max_files=MAX_FILES):
             continue
         neighbourhood_guarded = guarded_neigh.get(route["neighbourhood"], False)
         app_level = app_level_neigh.get(route["neighbourhood"], False)
-        if neighbourhood_guarded and not app_level:
-            signal, severity, confidence = "missing-neighbor-guard", "high", "neighbour-established"
-        elif neighbourhood_guarded and app_level:
+        identity_read = route.get("_identity_read")
+        if route["_app_level_guard"] or (neighbourhood_guarded and app_level):
             signal, severity, confidence = "guard-relies-on-app-middleware", "low", "app-level-guard-present"
+        elif neighbourhood_guarded and route["mutating"] and identity_read is False:
+            # A write that never even reads who is calling, next to guarded siblings: the strongest static signal.
+            signal, severity, confidence = "missing-neighbor-guard", "high", "no-identity-read"
+        elif neighbourhood_guarded:
+            # The handler reads identity or is a read; the check may live somewhere this reader does not follow.
+            signal, severity, confidence = "missing-neighbor-guard", "medium", "needs-validation"
         else:
             continue  # no sibling sets an expectation: not a neighbour-difference finding
         findings.append({
@@ -872,8 +1095,12 @@ def audit_routes(scope, *, max_files=MAX_FILES):
             "line": route["line"],
             "object_scoped": route["object_scoped"],
             "guarded_sibling": _a_guarded_sibling(routes, route["neighbourhood"]),
-            "guidance": "A mutating or object-scoped route carries no authorization guard while a sibling route in the "
-                        "same router/controller does. Confirm the server enforces authorization for this route.",
+            "identity_read": identity_read if identity_read is not None else "not-read",
+            "guidance": ("A mutating route never reads the caller's identity while sibling routes are guarded. "
+                         "Confirm the server enforces authorization for it." if confidence == "no-identity-read" else
+                         "No recognised authorization guard while a sibling route in the same router/controller has one. "
+                         "If the project authorizes through its own helper, pass it with --guards (or `.osa.toml`) "
+                         "and rerun; otherwise confirm the server enforces authorization for this route."),
         })
         if len(findings) >= MAX_FINDINGS:
             break
@@ -891,12 +1118,17 @@ def audit_routes(scope, *, max_files=MAX_FILES):
         "route_count": len(routes),
         "by_framework": dict(sorted(by_framework.items())),
         "guarded_route_count": sum(1 for r in routes if r["guards"]),
+        "project_guards": {"declared": sorted(known.declared), "learned": known.learned[:200],
+                           "identity_helpers": sorted(known.identity)[:200],
+                           "nextjs_middleware_prefixes": sorted(set(middleware_prefixes))},
         "finding_count": len(findings),
         "high_confidence_count": important,
         "public_by_convention_skipped": public_by_convention,
         "routes": [{k: v for k, v in r.items() if not k.startswith("_")} for r in routes[:MAX_ROUTES]],
         "findings": findings,
-        "basis": "Deterministic route-table extraction (Python via ast; Express/NestJS/Next.js, Go and Spring/Java "
+        "basis": "Guards are learned from the code: a function that reads the caller's identity and denies (401/403 or "
+                 "a login redirect), or calls such a function, is a guard wherever it is called; --guards adds names. "
+                 "High is reserved for a write that never reads identity. Deterministic route-table extraction (Python via ast; Express/NestJS/Next.js, Go and Spring/Java "
                  "structurally) and neighbour-difference auth-gap detection. A finding names a route whose same-router "
                  "siblings are guarded; it is a review candidate, not confirmed exploitability. Cross-file router "
                  "prefixes and global middleware ordering are not resolved, so pair with call-chain or authorized "
@@ -909,4 +1141,7 @@ def _a_guarded_sibling(routes, neighbourhood):
     for route in routes:
         if route["neighbourhood"] == neighbourhood and route["guards"]:
             return {"method": route["method"], "path": route["path"], "line": route["line"], "guards": route["guards"]}
+    for route in routes:
+        if route["neighbourhood"] == neighbourhood and route.get("_identity_read"):
+            return {"method": route["method"], "path": route["path"], "line": route["line"], "guards": ["identity-read"]}
     return None

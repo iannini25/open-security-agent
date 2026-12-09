@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_inventory, finding, yaml_subset
 from .inputs import is_link, read_scoped
 
@@ -386,7 +387,7 @@ def validate_sigma_directory(scope, *, max_files=MAX_FILES):
     manifest_entries = []
     rules_checked = 0
     skipped = {"symlink": 0, "too-large": 0, "unparseable": 0, "non-sigma": 0, "limit-reached": 0}
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(
             d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d)

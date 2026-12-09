@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from .finding import relative_location
 from .inputs import is_link, read_scoped
 
@@ -221,7 +222,7 @@ def audit_directory(scope, *, max_files=MAX_FILES, image_digests=False):
     findings = []
     entries = []
     files = []
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         kept = []
         for dirname in sorted(dirnames):

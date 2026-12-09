@@ -309,7 +309,8 @@ class DiscoverAdversarialTest(unittest.TestCase):
             self.assertEqual(len(rep["sinks"]), 500)
             self.assertTrue(rep["truncated"]["sinks"])
             self.assertTrue(rep["complete"])
-            self.assertIn("listed-sinks>500", rep["limits_reached"])
+            self.assertIn("listed-sinks>500", rep["listing_truncated"])
+        self.assertEqual(rep["limits_reached"], [])  # a listing cap is not lost coverage
 
 
 class PqcPlanAdversarialTest(unittest.TestCase):

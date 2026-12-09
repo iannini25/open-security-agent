@@ -21,6 +21,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_inventory, finding
 from .inputs import is_link, read_scoped
 
@@ -877,7 +878,7 @@ def slice_repository(scope, *, max_files=MAX_FILES):
     files_scanned = 0
     skipped = {"symlink": 0, "too-large": 0, "binary": 0, "test-or-doc": 0, "generated-or-data": 0,
                "syntax-error": 0, "limit-reached": 0}
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d))
         for filename in sorted(filenames):

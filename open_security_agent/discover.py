@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import assessment, coverage, crypto_inventory, finding
 from .inputs import is_link, read_scoped
 
@@ -195,7 +196,7 @@ def discover_repository(scope, *, max_files=MAX_FILES):
         "test-or-doc": 0, "generated-or-data": 0, "limit-reached": 0,
     }
 
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         kept = []
         for dirname in sorted(dirnames):
@@ -352,8 +353,11 @@ def discover_repository(scope, *, max_files=MAX_FILES):
         # Entry points and sinks are counted in full; only the listed sample stops at MAX_ITEMS, so a long
         # list does not make the discovery incomplete. Only an unread file does.
         "complete": not files_truncated,
-        "limits_reached": [label for label, hit in (
-            (f"files>{max_files}", files_truncated), (f"listed-entry-points>{MAX_ITEMS}", entry_points_truncated),
+        # Only an unread file is a coverage limit. A listing cap shortens the sample shown, not the analysis:
+        # reporting it as a limit marked two pilots' verification "partial" for no lost coverage.
+        "limits_reached": [f"files>{max_files}"] if files_truncated else [],
+        "listing_truncated": [label for label, hit in (
+            (f"listed-entry-points>{MAX_ITEMS}", entry_points_truncated),
             (f"listed-sinks>{MAX_ITEMS}", sinks_truncated)) if hit],
         "truncated": {
             "files": files_truncated,

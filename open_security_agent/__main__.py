@@ -195,6 +195,7 @@ def main():
     ra = commands.add_parser("route-audit", help="extract a route table and report neighbour-difference auth gaps")
     ra.add_argument("--scope", type=Path, required=True)
     ra.add_argument("--max-files", type=int, default=route_audit.MAX_FILES)
+    ra.add_argument("--guards", action="append", default=[], metavar="NAME,NAME", help="project authorization helpers to treat as guards, comma separated (also read from `.osa.toml` [route-audit] guards)")
     ts = commands.add_parser("taint-slice", help="trace untrusted input to sensitive sinks across functions, statically")
     ts.add_argument("--scope", type=Path, required=True)
     ts.add_argument("--max-files", type=int, default=taint_slice.MAX_FILES)
@@ -215,6 +216,10 @@ def main():
     asm.add_argument("--host-evidence", action="append", default=[], type=Path, metavar="FILE",
                      help="host-evidence@1 JSON from the host-evidence command; repeatable")
     asm.add_argument("--max-manifest-files", type=int, help=f"Kubernetes files to read (default {assess.LIMITS['max_manifest_files']})")
+    asm.add_argument("--guards", action="append", default=[], metavar="NAME,NAME", help="project authorization helpers to treat as guards, comma separated (also read from `.osa.toml` [route-audit] guards)")
+    asm.add_argument("--max-skill-files", type=int, help=f"unique agent skill files to read (default {assess.LIMITS['max_skill_files']})")
+    asm.add_argument("--include-ignored", action="store_true",
+                     help="also analyze paths the repository's .gitignore excludes (default: list them as local-only)")
     asm.add_argument("--max-skill-file-kb", type=int, help=f"largest agent skill file to read, in KB (default {assess.LIMITS['max_skill_file_kb']})")
     hev = commands.add_parser("host-evidence", help="parse read-only host command output (sshd -T, ufw status verbose, ss -tlnH)")
     hev.add_argument("--sshd", type=Path, help="output of `sshd -T`")
@@ -414,7 +419,7 @@ def main():
         baseline = finding.parse(read_bounded(args.baseline)) if args.baseline else None
         data = agent_config.audit_agent_config(args.scope, baseline=baseline)
     elif args.command == "route-audit":
-        data = route_audit.audit_routes(args.scope, max_files=args.max_files)
+        data = route_audit.audit_routes(args.scope, max_files=args.max_files, guards=args.guards)
     elif args.command == "assess":
         scope, out = args.scope.resolve(), args.out.resolve()
         if out == scope or scope in out.parents:
@@ -426,10 +431,12 @@ def main():
                 parser.error("--scanner expects TOOL=FILE")
             exports.append((tool, read_bounded(Path(path))))
         accepted = finding.parse(read_bounded(args.exceptions)) if args.exceptions else None
-        limits = {"max_manifest_files": args.max_manifest_files, "max_skill_file_kb": args.max_skill_file_kb}
+        limits = {"max_manifest_files": args.max_manifest_files, "max_skill_file_kb": args.max_skill_file_kb,
+                  "max_skill_files": args.max_skill_files}
         hosts = [host_evidence.load(read_bounded(path)) for path in args.host_evidence]
         common = dict(name=args.name, revision=args.revision, scanner_exports=exports, exceptions=accepted,
-                      as_of=args.as_of, limits=limits, host_reports=hosts)
+                      as_of=args.as_of, limits=limits, host_reports=hosts, guards=args.guards,
+                      include_ignored=args.include_ignored)
         if args.split:
             if args.path_prefix:
                 parser.error("--split already records each part's path; drop --path-prefix")

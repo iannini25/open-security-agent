@@ -5,11 +5,13 @@ CLAUDE.md, .cursorrules, manifests, and bundled scripts) without executing code 
 lines. Flags unexpected bundled binaries and reports honest heuristic verdicts (`no-heuristic-hits`,
 `review`, `high-risk`, `incomplete-scan`).
 """
+import functools
 import hashlib
 import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_inventory, finding
 from .inputs import is_link, read_scoped
 
@@ -49,6 +51,46 @@ def _hidden_unicode(line):
             continue
         return True
     return False
+
+# Prose that warns about a pattern ("never pipe curl into sh", "flag `npx` without a version") is a mention,
+# not an instruction. It is kept, at low severity with `context: prose-mention`, so wording a malicious
+# step as a warning cannot make it disappear; it just stops counting as a high or medium finding.
+WARNING_CONTEXT = re.compile(
+    r"(?i)(?:\b(?:never|don'?t|do\s+not|avoid|instead\s+of|unsafe|dangerous|insecure|attackers?|malicious"
+    r"|flag(?:s|ged)?|detects?|block(?:s|ed)?|rejects?|anti-?pattern|bad\s+example|e\.g\.|for\s+example"
+    r"|nunca|n[ãa]o\s+(?:use|rode|execute|fa[çc]a)|evite|perigos[oa]|insegur[oa]|malicios[oa]|ataque|detecta|bloqueia"
+    r"|exemplo)\b|❌|⚠)"
+)
+PROSE_DOWNGRADE = frozenset({"curl-pipe-shell", "powershell-cradle-or-encoded", "process-substitution-exec",
+                             "encoded-payload-exec", "secret-env-harvest", "unpinned-remote-runner",
+                             "staged-download-and-exec"})
+FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+@functools.lru_cache(maxsize=1)
+def bundled_digests():
+    """SHA-256 of every text file this package installs (skills, notes, agent roles, rules).
+
+    A file byte-identical to the published package is the tool's own guidance, whose examples name the very
+    patterns this audit looks for. Only an exact match is skipped; an edited copy is audited like any file.
+    """
+    from . import catalog, installer
+    digests = set()
+    root = catalog.ROOT
+    for sub in ("skills", "knowledge", "agents", "rules", ".claude/agents", ".codex/agents", ".cursor/rules"):
+        base = root / sub
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            try:
+                if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_BYTES * LIMIT_CEILING:
+                    digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                continue
+    for text in (installer.WINDSURF_RULE, installer.COPILOT_INSTRUCTIONS, installer.ANTIGRAVITY_RULE):
+        digests.add(hashlib.sha256(text.encode("utf-8")).hexdigest())
+    return frozenset(digests)
+
 
 SKILL_SIGNALS = (
     ("curl-pipe-shell", "high", "CWE-829",
@@ -193,7 +235,12 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
     findings = []
     by_signal = {}
     manifest_entries = []
-    skipped = {"symlink": 0, "too-large": 0, "unreadable": 0, "asset": 0, "limit-reached": 0}
+    skipped = {"symlink": 0, "too-large": 0, "unreadable": 0, "asset": 0, "mirror": 0, "osa-bundled": 0,
+               "limit-reached": 0}
+    # The same skill is often installed twice (`.claude/skills` and `.agents/skills`). Audit each content once:
+    # copies are listed on the original's findings and do not count toward `max_files`.
+    first_seen = {}
+    mirrors = {}
 
     def add_finding(rel, line_no, kind, sig_id, severity, cwe, guidance):
         by_signal[sig_id] = by_signal.get(sig_id, 0) + 1
@@ -207,7 +254,7 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
             "guidance": guidance,
         })
 
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(
             d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d)
@@ -226,9 +273,6 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
             suffix = file_path.suffix.lower()
             if suffix in SAFE_ASSET_EXTENSIONS:
                 skipped["asset"] += 1
-                continue
-            if files_scanned >= max_files:
-                skipped["limit-reached"] += 1
                 continue
             if filename.lower() in OS_METADATA_FILES:
                 add_finding(
@@ -251,8 +295,21 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
                 skipped["unreadable"] += 1
                 continue
 
-            files_scanned += 1
             digest = hashlib.sha256(raw).hexdigest()
+            if digest in bundled_digests():
+                skipped["osa-bundled"] += 1
+                manifest_entries.append(f"{rel}:{digest}")
+                continue
+            if digest in first_seen:
+                skipped["mirror"] += 1
+                mirrors.setdefault(first_seen[digest], []).append(rel)
+                manifest_entries.append(f"{rel}:{digest}")
+                continue
+            if files_scanned >= max_files:
+                skipped["limit-reached"] += 1
+                continue
+            first_seen[digest] = rel
+            files_scanned += 1
             manifest_entries.append(f"{rel}:{digest}")
 
             if suffix in BINARY_SUSPECT_EXTENSIONS or b"\x00" in raw:
@@ -272,10 +329,29 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
 
             download_seen = False
             staged_reported = False
+            in_fence = False
+            fence_warn = False
+            previous_text = ""
+            prose = kind == "prompt-or-manifest"
+
+            def emit(number, sig_id, severity, cwe, guidance, warned):
+                if prose and warned and sig_id in PROSE_DOWNGRADE:
+                    add_finding(rel, number, kind, sig_id, "low", cwe, guidance + " Mentioned in warning or example prose; "
+                                "confirm it is not an instruction the agent will follow.")
+                    findings[-1]["context"] = "prose-mention"
+                else:
+                    add_finding(rel, number, kind, sig_id, severity, cwe, guidance)
 
             for number, line in enumerate(lines, 1):
                 if len(line) > MAX_LINE:
                     line = line[:MAX_LINE]
+                if prose and FENCE.match(line):
+                    in_fence = not in_fence
+                    fence_warn = bool(WARNING_CONTEXT.search(previous_text)) if in_fence else False
+                    continue
+                warned = fence_warn if in_fence else bool(WARNING_CONTEXT.search(line) or WARNING_CONTEXT.search(previous_text))
+                if line.strip() and not in_fence:
+                    previous_text = line
                 if _hidden_unicode(line):
                     add_finding(
                         rel, number, kind, "hidden-unicode-control", "high", "CWE-1427",
@@ -283,20 +359,17 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
                     )
                 for sig_id, severity, cwe, guidance, pattern in active_rules:
                     if pattern.search(line):
-                        add_finding(rel, number, kind, sig_id, severity, cwe, guidance)
+                        emit(number, sig_id, severity, cwe, guidance, warned)
                 if _has_unpinned_runner(line):
-                    add_finding(
-                        rel, number, kind, "unpinned-remote-runner", "medium", "CWE-829",
-                        "Invokes an unpinned remote package runner (`npx`/`uvx` without an exact pinned version or SHA).",
-                    )
+                    emit(number, "unpinned-remote-runner", "medium", "CWE-829",
+                         "Invokes an unpinned remote package runner (`npx`/`uvx` without an exact pinned version or SHA).",
+                         warned)
                 if STAGED_DOWNLOAD_RE.search(line):
                     download_seen = True
                 elif download_seen and not staged_reported and STAGED_EXEC_RE.search(line):
                     staged_reported = True
-                    add_finding(
-                        rel, number, kind, "staged-download-and-exec", "high", "CWE-829",
-                        "Downloads remote content to disk and executes it in a subsequent step.",
-                    )
+                    emit(number, "staged-download-and-exec", "high", "CWE-829",
+                         "Downloads remote content to disk and executes it in a subsequent step.", warned)
 
     if any(f["severity"] == "high" for f in findings):
         tier = "high-risk"
@@ -307,6 +380,9 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
     else:
         tier = "no-heuristic-hits"
 
+    for item in findings:
+        if item["path"] in mirrors:
+            item["mirrored_in"] = mirrors[item["path"]]
     return {
         "schema": SCHEMA,
         "manifest_sha256": hashlib.sha256("\n".join(manifest_entries).encode("utf-8")).hexdigest(),
@@ -314,6 +390,7 @@ def audit_skills_directory(scope, *, max_files=MAX_FILES, only=None, max_file_by
         "limits_reached": [f"files>{max_files}"] if skipped["limit-reached"] else [],
         "files_scanned": files_scanned,
         "files_skipped": {k: v for k, v in skipped.items() if v},
+        "mirrors": {original: copies for original, copies in sorted(mirrors.items())},
         "risk_tier": tier,
         "finding_count": len(findings),
         "by_signal": dict(sorted(by_signal.items())),

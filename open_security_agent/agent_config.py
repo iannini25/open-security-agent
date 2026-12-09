@@ -17,6 +17,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_inventory, finding, skill_audit
 from .inputs import is_link, read_scoped
 
@@ -596,7 +597,7 @@ def audit_agent_config(scope, *, baseline=None, max_files=MAX_FILES):
     report = _Report()
     files, hooks_inventory, servers = [], [], []
     skipped = {"symlink": 0, "too-large": 0, "unparsed": 0, "limit-reached": 0}
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d))
         for filename in sorted(filenames):

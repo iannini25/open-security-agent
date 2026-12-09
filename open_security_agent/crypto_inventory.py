@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 
+from . import scope_walk
 from . import crypto_misuse, finding
 from .inputs import is_link, read_scoped
 
@@ -262,6 +263,33 @@ def detect_runtime_signals(raw, path):
     return signals
 
 
+# A security test that proves the server rejects `alg: none` or an unverified certificate names the unsafe
+# setting on purpose. One pilot reported its own attack test (which expects 401) as misuse. A signal whose
+# surrounding lines assert a rejection is kept aside as `negative_test_signals`, not reported as use.
+NEGATIVE_TEST = re.compile(
+    r"(?i)\b(?:assert\w*|expect\s*\(|pytest\.raises|assertRaises|to(?:Throw|Reject)\w*|rejects?|raises"
+    r"|should\s+(?:fail|reject|deny)|status(?:_code)?\s*(?:==|===|!=|:)\s*40[13]|toBe\(\s*40[13]|==\s*40[13]"
+    r"|deve(?:ria)?\s+(?:recusar|rejeitar|falhar|negar)|esperad[oa]\s*:?\s*40[13]|espera\s+40[13]|recusad[oa])"
+    r"(?!\w)"  # whole words only: `rejectUnauthorized: false` is the unsafe setting itself, not a test
+)
+NEGATIVE_CHECKED = frozenset({"jwt-none-algorithm", "jwt-mixed-algorithms", "tls-verification-disabled"})
+# Files this tool writes (exceptions, assessments, ledgers) quote algorithm names in reasons and findings.
+OSA_ARTIFACT = re.compile(rb'"schema"\s*:\s*"open-security-agent/')
+
+
+def _split_negative_tests(misuse, lines):
+    kept, negative = [], []
+    for row in misuse:
+        number = row.get("line")
+        if row.get("signal") in NEGATIVE_CHECKED and number:
+            window = "\n".join(lines[max(0, number - 8):number + 10])
+            if NEGATIVE_TEST.search(window):
+                negative.append(dict(row, context="negative-test"))
+                continue
+        kept.append(row)
+    return kept, negative
+
+
 def inventory(raw, name=None, *, ignore_comments=False):
     if len(raw) > MAX_BYTES:
         raise ValueError("Cryptographic inventory accepts one text file of at most 512 KiB")
@@ -307,6 +335,7 @@ def inventory(raw, name=None, *, ignore_comments=False):
                 candidates.append(row)
         if len(candidates) > MAX_CANDIDATES:
             raise ValueError("Too many candidates; scan a smaller file")
+    misuse, negative_tests = _split_negative_tests(misuse, text.splitlines())
     classes = {kind: sum(row["class"] == kind for row in candidates) for kind in NOTES}
     algorithms = {}
     for row in candidates:
@@ -319,6 +348,7 @@ def inventory(raw, name=None, *, ignore_comments=False):
         "by_algorithm": dict(sorted(algorithms.items())),
         "class_notes": {kind: NOTES[kind] for kind, count in classes.items() if count},
         "misuse_signals": sorted(misuse, key=lambda row: row["line"]),
+        "negative_test_signals": negative_tests,
         "long_lines_truncated": truncated,
         "basis": "Identifier matches in one file. A match is not proof of use, and no match is not "
                  "proof of absence: libraries, configuration defaults and negotiated protocols are not inspected.",
@@ -356,7 +386,7 @@ def inventory_directory(scope, *, max_files=MAX_SCAN_FILES, production_only=Fals
     prod_candidates = 0
     prod_files = 0
 
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         kept = []
         for dirname in sorted(dirnames):
@@ -405,6 +435,9 @@ def inventory_directory(scope, *, max_files=MAX_SCAN_FILES, production_only=Fals
                 continue
             if b"\x00" in raw:
                 skipped["binary"] += 1
+                continue
+            if OSA_ARTIFACT.search(raw[:4096]):
+                skipped["osa-artifact"] = skipped.get("osa-artifact", 0) + 1
                 continue
 
             files_scanned += 1

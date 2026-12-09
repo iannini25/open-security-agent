@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import scope_walk
 from . import (__version__, agent_config, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
                route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
@@ -37,7 +38,7 @@ def _file_manifest(root, prefix=""):
     """Relative path -> SHA-256 for the source and configuration files under the scope."""
     files = {}
     truncated = False
-    for current, dirnames, filenames in os.walk(root, followlinks=False):
+    for current, dirnames, filenames in scope_walk.walk(root):
         current_path = Path(current)
         dirnames[:] = sorted(d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d))
         for name in sorted(filenames):
@@ -111,7 +112,8 @@ def _routes(collector, report):
             "route-audit", category, f["severity"], (f["method"], f["path"], collector.p(f["file"])),
             cwe=f["cwe"], path=collector.p(f["file"]), line=f["line"], title_detail=f"{f['method']} {f['path']}",
             detail={"guarded_sibling": f"{sibling.get('method', '')} {sibling.get('path', '')}".strip() or None,
-                    "object_scoped": f["object_scoped"]})
+                    "object_scoped": f["object_scoped"], "confidence": f.get("confidence"),
+                    "identity_read": f.get("identity_read"), "guidance": f.get("guidance")})
 
 
 def _crypto(collector, report):
@@ -175,7 +177,9 @@ def _skills(collector, report, parsed=frozenset()):
         collector.add(
             "skill-audit", "agent-skill-supply-chain", f["severity"], (collector.p(f["path"]), f["signal"]),
             cwe=f["cwe"], path=collector.p(f["path"]), line=f["line"], title_detail=None,
-            detail={"signal": f["signal"], "guidance": f["guidance"]})
+            detail={"signal": f["signal"], "guidance": f["guidance"],
+                    **({"context": f["context"]} if f.get("context") else {}),
+                    **({"mirrored_in": [collector.p(m) for m in f["mirrored_in"]]} if f.get("mirrored_in") else {})})
 
 
 def _agent_config(collector, report):
@@ -229,6 +233,7 @@ def path_prefix(value):
 
 
 LIMITS = {
+    "max_skill_files": skill_audit.MAX_FILES,
     "max_manifest_files": manifests.MAX_FILES,
     "max_skill_file_kb": skill_audit.MAX_BYTES // 1024,
     "max_dockerfiles": dockerfile.MAX_FILES,
@@ -239,7 +244,7 @@ APP_ANALYZERS = frozenset({"route-audit", "taint-slice", "crypto-inventory", "re
 
 
 def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None, prefix="",
-           limits=None, harness_only=False, host_reports=()):
+           limits=None, harness_only=False, host_reports=(), guards=(), include_ignored=False):
     """Run the static analyzers on `scope` and return one normalized assessment.
 
     `exceptions` is an `exceptions@1` document of accepted risks; matching findings stay listed but leave
@@ -247,7 +252,21 @@ def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=No
     root: finding paths and IDs then match a whole-repository scan, so exceptions survive a per-part scan.
     `limits` overrides the caps in LIMITS; the assessment records each analyzer limit that was reached.
     `harness_only` runs only agent-config and skill-audit (used for the repository root in `assess_split`).
+    `guards` names project authorization helpers for route-audit, on top of the ones it learns from the code.
+    Paths the repository's `.gitignore` excludes are not analyzed; they are listed under `local_only`.
+    `include_ignored` analyzes them as well.
     """
+    with scope_walk.respect_gitignore(not include_ignored):
+        result = _assess(scope, name=name, revision=revision, scanner_exports=scanner_exports, exceptions=exceptions,
+                         as_of=as_of, prefix=prefix, limits=limits, harness_only=harness_only,
+                         host_reports=host_reports, guards=guards)
+    if not include_ignored and not harness_only:
+        result["local_only"] = scope_walk.local_only(scope, skip_dirs=crypto_inventory.SKIP_DIRS)
+    return result
+
+
+def _assess(scope, *, name, revision, scanner_exports, exceptions, as_of, prefix, limits, harness_only,
+            host_reports, guards):
     entries = risk_exceptions.load(exceptions, as_of=as_of) if exceptions is not None else None
     root = Path(scope)
     if is_link(root) or not root.is_dir():
@@ -273,7 +292,7 @@ def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=No
     profile = discover.discover_repository(root)
     record("discover", profile)
     if not harness_only:
-        routes = route_audit.audit_routes(root)
+        routes = route_audit.audit_routes(root, guards=guards)
         record("route-audit", routes)
         _routes(collector, routes)
         taint = taint_slice.slice_repository(root)
@@ -293,7 +312,8 @@ def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=No
         record("agent-config", harness)
         _agent_config(collector, harness)
     agent_paths = _agent_config_paths(root)
-    skills = (skill_audit.audit_skills_directory(root, only=agent_paths, max_file_bytes=caps["max_skill_file_kb"] * 1024)
+    skills = (skill_audit.audit_skills_directory(root, only=agent_paths, max_files=caps["max_skill_files"],
+                                                 max_file_bytes=caps["max_skill_file_kb"] * 1024)
               if agent_paths else None)
     if skills is not None:
         record("skill-audit", skills)
@@ -367,7 +387,7 @@ def split_parts(root, specs):
 
 
 def assess_split(scope, specs, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None,
-                 limits=None, host_reports=()):
+                 limits=None, host_reports=(), guards=(), include_ignored=False):
     """Assess each part of a monorepo on its own and merge the results into one assessment.
 
     Each part keeps the analyzer limits to itself, so one large app cannot make the whole run incomplete.
@@ -379,8 +399,13 @@ def assess_split(scope, specs, *, name=None, revision=None, scanner_exports=(), 
     if is_link(root) or not root.is_dir():
         raise ValueError("The declared scope must be a real directory")
     parts = split_parts(root, specs)
-    runs = [(part, assess(root / part, prefix=part, limits=limits)) for part in parts]
-    runs.append((ROOT_PART, assess(root, harness_only=True, limits=limits)))
+    # Guard helpers often live in a shared package (packages/auth) while the routes live in an app, so learn
+    # them across the whole repository once and give every part the full set.
+    with scope_walk.respect_gitignore(not include_ignored):
+        shared_guards = route_audit.learn_guard_names(root, guards=guards)
+    runs = [(part, assess(root / part, prefix=part, limits=limits, guards=shared_guards,
+                          include_ignored=include_ignored)) for part in parts]
+    runs.append((ROOT_PART, assess(root, harness_only=True, limits=limits, include_ignored=include_ignored)))
     findings, seen, analyzers, stacks = [], set(), [], set()
     for part, report in runs:
         stacks.update(report["target"]["stacks"])
@@ -426,6 +451,8 @@ def assess_split(scope, specs, *, name=None, revision=None, scanner_exports=(), 
         "basis": "Static analysis of each declared part of the repository, merged. Findings are review candidates "
                  "with a location; they do not prove that an attack succeeds against a running system.",
     }
+    if not include_ignored:
+        result["local_only"] = scope_walk.local_only(root, skip_dirs=crypto_inventory.SKIP_DIRS)
     if exception_block is not None:
         result["exceptions"] = exception_block
     return result

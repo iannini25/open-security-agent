@@ -146,7 +146,8 @@ class GoRouterTest(unittest.TestCase):
         self.assertEqual(guarded[("GET", "/orders/{orderId}")], ["authenticate"])
         self.assertEqual(report["by_framework"], {"go-chi": 3})
         # The DELETE outside the group keeps no guard, while its /orders sibling inside the group is guarded.
-        self.assertIn(("DELETE", "/orders/{orderId}", "high"), signals(report))
+        # Go handler bodies are not read, so absence of an identity check is unproven: medium, needs validation.
+        self.assertIn(("DELETE", "/orders/{orderId}", "medium"), signals(report))
         self.assertNotIn(("GET", "/orders/latest", "high"), signals(report))
 
     def test_gin_and_echo_group_middleware(self):
@@ -171,7 +172,7 @@ class GoRouterTest(unittest.TestCase):
         self.assertEqual(rows[("go-gin", "GET", "/admin/users/:id")], ["authRequired"])
         self.assertEqual(rows[("go-echo", "POST", "/reports/:reportId")], ["requireToken"])
         self.assertEqual(rows[("go-echo", "GET", "/login")], [])
-        self.assertIn(("DELETE", "/admin/users/:id", "high"), signals(report))
+        self.assertIn(("DELETE", "/admin/users/:id", "medium"), signals(report))
         self.assertEqual(report["by_framework"], {"go-echo": 2, "go-gin": 2})
 
     def test_go_files_without_a_router_add_nothing(self):
@@ -201,7 +202,7 @@ class SpringControllerTest(unittest.TestCase):
         self.assertEqual(routes[("GET", "/orders/{orderId}")]["guards"], ["PreAuthorize"])
         self.assertEqual(routes[("DELETE", "/orders/{orderId}")]["guards"], [])
         self.assertTrue(routes[("DELETE", "/orders/{orderId}")]["object_scoped"])
-        self.assertIn(("DELETE", "/orders/{orderId}", "high"), signals(report))
+        self.assertIn(("DELETE", "/orders/{orderId}", "medium"), signals(report))
 
     def test_class_guard_applies_unless_method_declares_its_own(self):
         report = audit({"ReportController.java": (
