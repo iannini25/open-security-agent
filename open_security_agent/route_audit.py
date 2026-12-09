@@ -777,8 +777,8 @@ def _go_guard_labels(arguments):
 
 # --------------------------------------------------------------------------- project guards
 #
-# Projects rarely name their authorization helpers after a framework: `recusarSeNaoAdmin`, `requireOwner`,
-# `getMobileSession` then `if (!s) return 401`. Matching only GUARD_TOKEN made every such route look
+# Projects rarely name their authorization helpers after a framework: `denyUnlessAdmin`, `requireOwner`,
+# `getDeviceSession` then `if (!s) return 401`. Matching only GUARD_TOKEN made every such route look
 # unguarded (149 of 149 on one pilot). The guard set is learned from the code itself instead:
 #   identity function: reads a session or token, or calls an identity function;
 #   guard function:    calls a guard function, or reads identity and denies (401/403, redirect to login).
@@ -911,7 +911,7 @@ def _next_middleware_scope(text, known):
         return ["/"]
     prefixes = []
     for raw in re.findall(r"['\"`]([^'\"`]+)['\"`]", match.group(1)):
-        prefix = re.split(r"[:(*]", raw, 1)[0].rstrip("/") or "/"
+        prefix = re.split(r"[:(*]", raw, maxsplit=1)[0].rstrip("/") or "/"
         prefixes.append(prefix)
     return prefixes
 
@@ -1034,7 +1034,7 @@ def audit_routes(scope, *, max_files=MAX_FILES, guards=()):
     # Pass 2: learn the project's own guard and identity helpers from every function in scope.
     known, trees = _learn(sources, skipped, declared_guards(root, guards))
 
-    # Pass 3: route tables, now that a call to `recusarSeNaoAdmin(...)` is recognisable as a guard.
+    # Pass 3: route tables, now that a call to `denyUnlessAdmin(...)` is recognisable as a guard.
     middleware_prefixes = []
     for rel, suffix, text in sources:
         if suffix == ".py":

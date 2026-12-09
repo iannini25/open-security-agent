@@ -28,26 +28,30 @@ open-security-agent assess --scope ./my-app --out ./reports/before --name "My Ap
 # Read reports/before/remediation-plan.md, approve the plan, then apply the fixes in my-app.
 # On a monorepo add --split 'apps/*,packages' so one large part cannot make the whole run incomplete.
 open-security-agent assess --scope ./my-app --out ./reports/after --name "My App"
-open-security-agent fixes-report --before reports/before/assessment.json --after reports/after/assessment.json --out reports/fixes-report.html
+open-security-agent fixes-report --before reports/before/assessment.json --after reports/after/assessment.json --out reports/fixes-report.html --manual ledger.md
 ```
+
+`--manual` is optional: a markdown checklist of what the reviewers confirmed and fixed by hand (`- [x] M1 | medium | path:line | title | commit`), so the fix rate counts manual work next to what the analyzers verified. When the project authorizes through its own helpers (`requireOwner`, `denyUnlessAdmin`), `route-audit` learns them from the code; add names it cannot see with `--guards name1,name2` or `.osa.toml`.
 
 | Findings report | Fixes report |
 | --- | --- |
 | [![Findings report for OWASP Juice Shop](site/reports/findings-report.jpg)](https://opensec.bernardoiannini.com/reports/juice-shop-findings.html) | [![Fixes report for dvpwa](site/reports/fixes-report.jpg)](https://opensec.bernardoiannini.com/reports/dvpwa-fixes.html) |
 | Counts, severity, the types of problem in plain language, the files most affected, and each finding's location and fix. [Live example](https://opensec.bernardoiannini.com/reports/juice-shop-findings.html) · [PT](https://opensec.bernardoiannini.com/reports/juice-shop-findings-pt.html) | Fix rate, fixed, still open and new findings, progress by severity and type, and proof that the code changed for every fix. [Live example](https://opensec.bernardoiannini.com/reports/dvpwa-fixes.html) · [PT](https://opensec.bernardoiannini.com/reports/dvpwa-fixes-pt.html) |
 
-Each report is one self-contained HTML file in the project's design: it opens offline, makes no network request, prints to PDF, and is available in English or Portuguese (`--lang pt`). Comparable assessments use file hashes to measure static closure. Confirm each fix with a regression test. A risk the owner accepts goes into an exceptions file with an owner, a reason and an expiry within a year (`assess --exceptions`): the finding stays in the report and leaves the count until the exception expires. [How the reports work](docs/reports.md)
+Each report is one self-contained HTML file in the project's design, plus a PDF written next to it by default (`--no-pdf` skips it; the plan and the final handoff get one too). Both open offline, make no network request and are available in English or Portuguese (`--lang pt`). Paths the repository's `.gitignore` excludes, such as local backups and personal agent settings, are listed as local-only instead of being analyzed (`--include-ignored` analyzes them). Comparable assessments use file hashes to measure static closure. Confirm each fix with a regression test. A risk the owner accepts goes into an exceptions file with an owner, a reason and an expiry within a year (`assess --exceptions`): the finding stays in the report and leaves the count until the exception expires. [How the reports work](docs/reports.md)
 
 `assess` runs these analyzers in one pass:
 
 | Analyzer | Finds |
 | --- | --- |
-| `route-audit` | Routes that change data or reach a record by ID with no authorization check while their neighbours have one — the broken-access-control class (IDOR, BOLA) a flat scan misses. Python via `ast`; Express, NestJS, Next.js and Go (net/http, chi, gin, echo) structurally. |
+| `route-audit` | Routes that change data or reach a record by ID with no authorization check while their neighbours have one — the broken-access-control class (IDOR, BOLA) a flat scan misses. The project's own guards are learned from the code: a function that reads the caller's identity and answers 401/403, or calls one, guards every route that calls it, and a Next.js `middleware.ts` matcher counts as app-level protection. High is kept for a write that never reads identity. Python via `ast`; Express, NestJS, Next.js, Go (net/http, chi, gin, echo) and Spring structurally. |
 | `taint-slice` | Request data, route parameters and AI-tool arguments that reach SQL, NoSQL (`$where` and raw request filters), shell commands, `eval`/`vm`, unsafe deserialization, outbound HTTP, file paths or templates — across functions in Python and JavaScript/TypeScript. A sanitizer only counts for the category it neutralises. |
 | `crypto-inventory` | Private keys in the repository, disabled TLS verification, unsafe JWT settings, weak keys and algorithms, and RSA/ECC/DH that needs a post-quantum migration (NIST IR 8547). |
 | `review-manifests` | Kubernetes workloads and cluster objects in JSON or YAML: privileged containers, privilege escalation, root users, host mounts and ports, wildcard RBAC, Secrets and Service exposure. `--image-digests` also flags images pinned by tag instead of digest, and `--readonly-root` containers without `readOnlyRootFilesystem: true`. |
-| `dockerfile` | The final stage of every Dockerfile: a build with no `USER`, `USER root`, `ADD` from a remote URL, a base image with no tag or `:latest`, and `curl`/`wget` piped into a shell. `--image-digests` also flags a tag without a digest. |
-| `skill-audit` | AI-agent skills, rules and MCP configuration: download-and-run steps, hidden instructions and Unicode, unpinned launchers, credential harvesting. |
+| `dockerfile` | The final stage of every Dockerfile: a build with no `USER`, `USER root`, `ADD` from a remote URL, a base image with no tag or `:latest`, `curl`/`wget` piped into a shell, and a Node, Python, Go, Ruby or PHP runtime past (or within 120 days of) its upstream end of life. `--image-digests` also flags a tag without a digest. |
+| `compose` | Docker Compose services: privileged mode, a mounted Docker socket, host networking, no `no-new-privileges` or `cap_drop`, credentials written in `command` or `environment` (named, never echoed), database ports published on every interface, unpinned images and writable key mounts. |
+| `edge-config` | nginx: a real-IP header trusted from public ranges without an authenticated origin (any tenant of the same CDN chooses the client IP), IP allowlists that depend on it, TLS 1.0/1.1, no hybrid post-quantum group (`X25519MLKEM768`), session tickets without key rotation, missing HSTS and directory listing. Includes are reported at their own file and line. |
+| `skill-audit` | AI-agent skills, rules and MCP configuration: download-and-run steps, hidden instructions and Unicode, unpinned launchers, credential harvesting. A skill mirrored in `.claude/` and `.agents/` is audited once; a pattern named in warning prose is kept at low; files identical to this package are skipped. |
 | `agent-config` | Agent harness configuration parsed as data — Claude, Cursor, VS Code, Gemini, OpenCode and Codex: hooks that download, decode or inline code; permission bypass and unscoped allow rules; model API redirection; MCP servers from unpinned packages or over plain HTTP; credentials in configuration, named by key only. `--baseline` lists hooks and servers changed since review. |
 | `sigma-check` | Sigma detection rules: metadata, log source, condition integrity, ATT&CK tags. |
 
@@ -57,21 +61,21 @@ Bring results from scanners you already use with `--scanner trivy=trivy.json` (C
 
 Open your project in Antigravity, Claude Code, Codex, Cursor, Windsurf, GitHub Copilot, Gemini CLI, OpenCode or DeepSeek and paste:
 
-> Install the Open Security Agent plugin from `https://github.com/iannini25/open-security-agent` into this project. Run `uvx open-security-agent@0.16.0 install --client all --project .` (or clone the repo and run `python3 -m open_security_agent install --client all --project <this-project>` if `uvx` is unavailable). Once installed, activate the `cybersec-discovery` skill, fingerprint this repository's stack, map trust boundaries and STRIDE threats, and lead an evidence-based Red Team review of our highest-risk controls.
+> Install the Open Security Agent plugin from `https://github.com/iannini25/open-security-agent` into this project. Run `uvx open-security-agent@0.17.0 install --client all --project .` (or clone the repo and run `python3 -m open_security_agent install --client all --project <this-project>` if `uvx` is unavailable). Once installed, activate the `cybersec-discovery` skill, fingerprint this repository's stack, map trust boundaries and STRIDE threats, and lead an evidence-based Red Team review of our highest-risk controls.
 
 | Coding agent | Install |
 | --- | --- |
-| **All supported layouts** | `uvx open-security-agent@0.16.0 install --client all --project .` |
+| **All supported layouts** | `uvx open-security-agent@0.17.0 install --client all --project .` |
 | **Claude Code** | `/plugin marketplace add iannini25/open-security-agent` then `/plugin install open-security-agent@open-security-agent` |
-| **Antigravity** | `git clone --branch v0.16.0 --depth 1 https://github.com/iannini25/open-security-agent.git ~/.gemini/config/plugins/open-security-agent` (or `--client antigravity`) |
+| **Antigravity** | `git clone --branch v0.17.0 --depth 1 https://github.com/iannini25/open-security-agent.git ~/.gemini/config/plugins/open-security-agent` (or `--client antigravity`) |
 | **Gemini CLI** | `gemini extensions install https://github.com/iannini25/open-security-agent` |
-| **Codex** | `uvx open-security-agent@0.16.0 install --client codex --project .` |
-| **Cursor** | `uvx open-security-agent@0.16.0 install --client cursor --project .` |
-| **Windsurf** | `uvx open-security-agent@0.16.0 install --client windsurf --project .` |
-| **GitHub Copilot** | `uvx open-security-agent@0.16.0 install --client copilot --project .` |
-| **OpenCode / DeepSeek** | `uvx open-security-agent@0.16.0 install --client opencode --project .` (or `--client deepseek`) |
+| **Codex** | `uvx open-security-agent@0.17.0 install --client codex --project .` |
+| **Cursor** | `uvx open-security-agent@0.17.0 install --client cursor --project .` |
+| **Windsurf** | `uvx open-security-agent@0.17.0 install --client windsurf --project .` |
+| **GitHub Copilot** | `uvx open-security-agent@0.17.0 install --client copilot --project .` |
+| **OpenCode / DeepSeek** | `uvx open-security-agent@0.17.0 install --client opencode --project .` (or `--client deepseek`) |
 
-These commands install version 0.16.0 from [PyPI](https://pypi.org/project/open-security-agent/). With pip: `pip install open-security-agent==0.16.0`. Every [release](https://github.com/iannini25/open-security-agent/releases) carries the wheel, the source archive, a CycloneDX SBOM and a build provenance attestation you can check with `gh attestation verify <file> --repo iannini25/open-security-agent`. The installer never overwrites files you changed unless you pass `--force`. [Agent setup guide](docs/clients.md)
+These commands install version 0.17.0 from [PyPI](https://pypi.org/project/open-security-agent/). With pip: `pip install open-security-agent==0.17.0`. Every [release](https://github.com/iannini25/open-security-agent/releases) carries the wheel, the source archive, a CycloneDX SBOM and a build provenance attestation you can check with `gh attestation verify <file> --repo iannini25/open-security-agent`. The installer never overwrites files you changed unless you pass `--force`. [Agent setup guide](docs/clients.md)
 
 The agents get ten skills (discovery, audit, architecture, web and API, infrastructure, dependencies, AI and MCP, offensive methodology, black-box execution, retest), 31 read-only MCP tools, and the knowledge base: 157 notes in 22 domains, each with primary sources and mapped to OWASP Top 10:2025, OWASP ASVS 5.0 and MITRE ATT&CK.
 
@@ -120,8 +124,8 @@ The analysis commands read local files inside a declared `--scope`, never run th
 
 | Area | Commands |
 | --- | --- |
-| Assessment and reports | `assess` (`--split`, `--path-prefix`, `--host-evidence`), `remediation-plan`, `findings-report`, `fixes-report`, `discover`, `assessment-plan`, `verify-assessment`, `phase-summary`, `validate-findings`, `final-report`, `coverage` |
-| Application and runtime checks | `route-audit`, `taint-slice`, `authz-replay`, `public-response`, `skill-audit`, `agent-config`, `host-evidence` |
+| Assessment and reports | `assess` (`--split`, `--path-prefix`, `--host-evidence`, `--guards`, `--include-ignored`), `remediation-plan`, `findings-report`, `fixes-report` (`--manual`), `ledger-import`, `discover`, `assessment-plan`, `verify-assessment`, `phase-summary`, `validate-findings`, `final-report`, `coverage` |
+| Application and runtime checks | `route-audit`, `taint-slice`, `edge-config`, `compose`, `authz-replay`, `public-response`, `skill-audit`, `agent-config`, `host-evidence` |
 | Cryptography and post-quantum | `crypto-inventory` (with CycloneDX 1.7 CBOM export), `compare-crypto-inventory`, `pqc-plan`, `cbom-triage`, `handshake-evidence`, `x509-evidence` |
 | Kubernetes | `review-manifests`, `review`, `review-cluster`, `retest-manifests`, `retest-cluster`, `compare` |
 | Existing scanner output | `scan` (Checkov, Gitleaks, Kubescape, Nuclei, OSV-Scanner, Semgrep, Trivy), `sarif`, `aws-findings`, `bandit-findings`, `scan-secrets`, `verify`, `compare-findings`, `retest` |
@@ -129,7 +133,7 @@ The analysis commands read local files inside a declared `--scope`, never run th
 | Knowledge base | `search`, `retrieve`, `list`, `index` |
 | Setup and demos | `install`, `demo`, `replay-demo` |
 
-Try it without installing anything else: `uvx open-security-agent@0.16.0 demo` reviews two versions of a Kubernetes worker and shows which risky declarations the fix removed.
+Try it without installing anything else: `uvx open-security-agent@0.17.0 demo` reviews two versions of a Kubernetes worker and shows which risky declarations the fix removed.
 
 ![Manifest retest for invoice-worker. Both privileged mode and privilege escalation changed from true to false.](assets/retest.png)
 
@@ -137,16 +141,17 @@ Try it without installing anything else: `uvx open-security-agent@0.16.0 demo` r
 
 - **Static benchmark on five public applications** (OWASP Juice Shop, pygoat, dvpwa, Vulnerable-Flask-App, Google microservices-demo) at pinned commits, every finding classified by hand. `taint-slice` found the one SQL injection in dvpwa through two functions with no false positive, all 7 pygoat lab weaknesses, and Juice Shop's login and search SQL injection; `route-audit` reports 19 of Juice Shop's 560 routes, including its known access-control challenges. Known misses are listed. [Results](docs/case-studies/static-access-control-and-taint.md)
 - **First production pilot** on a private monorepo (5 apps, 3,669 files) and its server: 82% of the first 28 actionable findings were real, 96% in the agent harness and 0 of 4 in application code; the scanner found about 6% of the 50 problems five auditor agents confirmed and none of the 5 on the server. Each problem the pilot exposed is mapped to the change it caused. [Pilot](docs/case-studies/first-production-pilot.md)
+- **Second and third production pilots** on a multi-tenant SaaS and a payments platform (Next.js, two Expo apps, nginx, Compose): 84% and 99.6% of the first-pass candidates were not actionable, and every root cause is now a regression test. [Pilots 2 and 3](docs/case-studies/pilots-2-and-3.md)
 - **Earlier case studies** on Kubernetes Goat, Juice Shop and microservices-demo record each command, the counts, and what changed in later releases. [Case studies](docs/case-studies/README.md)
 - **Kubernetes policy** against the official Pod Security Admission restricted test cases: 100% precision and 100% recall on 98 labeled Pods with the Linux profile. [Method](docs/validation.md#kubernetes-policy-benchmark)
 - **Cryptography** on 482 labeled Java cases from OWASP BenchmarkJava: cipher recall 100% with 27 false positives, hash recall 68.99% with none. [Method](docs/validation.md#independent-java-cryptography-cases)
 - **Sigma**: without PyYAML, the validator's own YAML reader produces the same result as PyYAML on every YAML file of the public SigmaHQ repository (3,802 files). [Changelog](CHANGELOG.md)
 - **Retrieval**: the expected note ranks first for 93 of 93 labeled queries, and all 3 unrelated queries return nothing. `python3 evaluation/benchmark.py` reproduces it. [Cases](evaluation/results.json)
-- **Tests**: 246 unit and integration tests run on Linux (Python 3.11 and 3.12) and Windows on every push, together with CodeQL and `evaluation/vuln_benchmark.py`. [Validation](docs/validation.md)
+- **Tests**: 349 unit and integration tests run on Linux (Python 3.11 and 3.12) and Windows on every push, together with CodeQL and `evaluation/vuln_benchmark.py`. [Validation](docs/validation.md)
 
 ## Limits
 
-**What it does not cover.** Business logic, object-level authorization beyond neighbouring-route differences, and data-protection duties (LGPD, GDPR) need a reviewer; in the first production pilot they held most of the real problems. The running server is outside static analysis: collect `sshd -T`, `ufw status verbose` and `ss -tlnH` output for `host-evidence`. Treat a 100% fix rate as "every finding this scan can see is closed", not as "the software is secure".
+**What it does not cover.** Mobile apps (Expo, React Native), Caddy and Traefik, and dependency advisories unless you import a scanner export (`--scanner osv=...`) are not analyzed yet. Business logic, object-level authorization beyond neighbouring-route differences, and data-protection duties (LGPD, GDPR) need a reviewer; in the first production pilot they held most of the real problems. The running server is outside static analysis: collect `sshd -T`, `ufw status verbose` and `ss -tlnH` output for `host-evidence`. Treat a 100% fix rate as "every finding this scan can see is closed", not as "the software is secure".
 
 The static analyzers read source code; they do not run it. `authz-replay` tests only loopback servers (or an exact `--authorized-host` for local container testing) using benign requests and environment-supplied credentials, and `public-response` sends at most one `HEAD /` request without following redirects. Dynamic dispatch, reflection and Helm templates are not rendered. Confirm each static candidate at its location, cover the fix with a regression test, and test runtime behaviour only within an authorized engagement.
 

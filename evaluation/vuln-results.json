@@ -1,9 +1,9 @@
 {
   "schema": "open-security-agent/vuln-benchmark@1",
   "route_audit": {
-    "tp": 3,
+    "tp": 4,
     "fp": 0,
-    "tn": 3,
+    "tn": 4,
     "fn": 0,
     "precision_pct": 100.0,
     "recall_pct": 100.0,
@@ -37,6 +37,16 @@
         "id": "nextjs-app-router-guarded-clean",
         "expected": false,
         "predicted": false
+      },
+      {
+        "id": "nextjs-project-guard-helper-clean",
+        "expected": false,
+        "predicted": false
+      },
+      {
+        "id": "nextjs-open-route-beside-project-guards",
+        "expected": true,
+        "predicted": true
       }
     ]
   },

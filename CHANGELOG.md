@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.17.0 (2026-12-09)
+
+Changes driven by the third production pilot, where 236 of 237 first-pass candidates were not actionable,
+166 were rated high and none was, and `fixes-report` showed 0% for about 30 real fixes. Each root cause is
+pinned by `tests/test_pilot3.py`; [pilots 2 and 3](docs/case-studies/pilots-2-and-3.md) maps them.
+
+### Added
+
+- `route-audit` learns the project's own guards. A function that reads the caller's identity (`auth()`, `getServerSession`, a JWT verify, the `Authorization` header, `request.user`) and denies with 401/403 or a login redirect is a guard, and so is any function that calls one; a route that calls a guard is guarded. A name counts only when every definition of it qualifies. `--guards name1,name2` and `[route-audit] guards` in `.osa.toml` add names; a Next.js `middleware.ts` whose matcher covers a route counts as app-level protection; `assess --split` learns guards across the whole repository. The JSON lists them under `project_guards`.
+- `edge-config` reviews nginx: a real-IP header trusted from public ranges without an authenticated origin (another tenant of the same CDN chooses the client IP), `allow`/`deny` that depends on it, TLS 1.0/1.1, no hybrid post-quantum group, session tickets without key rotation, missing HSTS and `autoindex on`. Includes are resolved into their parent and reported at their own file and line.
+- `compose` reviews Docker Compose services: privileged mode, the Docker socket, host networking, no `no-new-privileges`, no `cap_drop: [ALL]`, credentials in `command`/`entrypoint`/`healthcheck` or written in `environment` (named, never echoed), database ports published on every interface, unpinned images and writable key mounts.
+- `dockerfile` flags a final-stage Node, Python, Go, Ruby or PHP runtime past its upstream end of life (medium) or within 120 days of it (low), from a dated table.
+- `fixes-report --manual` counts fixes confirmed by hand. It reads a markdown checklist (`- [x] ID | severity | path:line | title | evidence`) or table, or `manual-findings@1` JSON from the new `ledger-import`. The report shows analyzer-verified closures and reviewer-attested fixes with a combined rate; owner-accepted items leave the denominator and fixes without evidence are flagged.
+- Every report is also written as PDF by default (`--no-pdf` skips it): `findings-report.pdf` and `remediation-plan.pdf` from `assess`, and a PDF next to the `fixes-report`, `remediation-plan` and `final-report --out` outputs. The writer uses the standard PDF fonts and needs no extra package.
+- `final-report --lang pt` writes the whole handoff in Portuguese; `--out` writes it to a file.
+- `assess --max-skill-files` and `--include-ignored`.
+
+### Fixed
+
+- Every analyzer skips paths the repository's `.gitignore` files and `.git/info/exclude` exclude, using a matcher that agrees with `git check-ignore`. They are listed under `local_only` and in the plan. On the pilot a local backup folder and a personal settings file added 15 duplicate findings.
+- `route-audit` severity follows what it could see: high only for a write next to guarded routes whose body never reads identity; medium and `needs-validation` when the handler reads identity without denying, or when its body is not read (Go, Spring). A sibling that reads identity sets the same expectation as a guard.
+- `route-audit` no longer reads `headers.get('authorization')`, `cache.get('key')` or `prisma.x.delete({...})` as Express routes, and reads a Next.js handler's body past a destructured `{ params }` argument instead of taking the argument as the body.
+- `skill-audit` audits each distinct file once: a copy in `.claude/` and `.agents/` is named on the original's findings and limits count distinct files. Files byte-identical to this package are skipped. A pattern named in warning or example prose is kept at low as `prose-mention` rather than dropped, so wording a malicious step as a warning cannot hide it.
+- `crypto-inventory` skips this tool's own JSON artifacts (an exceptions file quoting "MD5") and sets aside `alg: none`, mixed JWT algorithms and disabled TLS verification inside code that asserts a rejection, as `negative_test_signals`.
+- `discover` listing caps (`listed-sinks>500`) are reported as `listing_truncated` and no longer make an assessment partial.
+- Portuguese reports and plans no longer mix in English severities or item guidance; Dockerfile, Compose and edge categories have names and advice in both languages.
+- The README analyzer table carried merge-conflict markers (fixed in main before this release).
+
+### Notes
+
+The changes were verified on synthetic reproductions of each pilot root cause and on `evaluation/vuln_benchmark.py` (route-audit 4 TP / 0 FP / 4 TN / 0 FN with two new project-guard cases; taint-slice 6/0/6/0); they were not re-run on the private codebases. Mobile apps, Caddy, Traefik and dependency advisories without an imported scanner export are not covered yet. 349 tests.
+
+
 ## 0.16.0 (2026-12-08)
 
 Changes driven by a second production pilot, where 84% of the findings on the first pass were false

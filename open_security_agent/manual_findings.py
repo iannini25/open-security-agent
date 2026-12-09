@@ -7,9 +7,9 @@ reviewer-attested fixes are counted and labelled as attested, next to the analyz
 
 A ledger can be written as a markdown checklist, one finding per line:
 
-    - [x] M1 | medium | src/app/api/admin/comercios/[id]/criar-gerente/route.ts:35 | LANCADOR can create a GERENTE | commit 4f2a9c1
+    - [x] M1 | medium | src/app/api/admin/stores/[id]/create-manager/route.ts:35 | operator can create a manager | commit 4f2a9c1
     - [ ] M2 | low | nginx/nginx.conf | session tickets without key rotation
-    - [~] M3 | low | src/app/api/x/route.ts | reenviar-convite has no role check | owner decision
+    - [~] M3 | low | src/app/api/x/route.ts | resend-invite has no role check | owner decision
 
 `[x]` fixed, `[ ]` open, `[~]` or `[-]` accepted by the owner. Fields after the ID are severity,
 location, title and evidence (a commit, PR, test name or note); severity and location may be left

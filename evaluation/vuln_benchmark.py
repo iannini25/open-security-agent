@@ -80,6 +80,34 @@ ROUTE_CASES = (
             "}\n"
         ),
     }),
+    ("nextjs-project-guard-helper-clean", False, {
+        "lib/guardas.ts": (
+            "export async function denyUnlessAdmin() {\n"
+            "  const s = await auth();\n"
+            "  if (!s || s.user.role !== 'ADMIN') return NextResponse.json({}, { status: 403 });\n"
+            "  return null;\n}\n"
+        ),
+        "app/api/admin/status/route.ts": (
+            "export async function GET() { const s = await getServerSession(); if (!s) return new Response(null, { status: 401 }); return Response.json([]); }\n"
+        ),
+        "app/api/admin/users/[id]/route.ts": (
+            "export async function DELETE(req, { params }) { const n = await denyUnlessAdmin(); if (n) return n; return Response.json({}); }\n"
+        ),
+    }),
+    ("nextjs-open-route-beside-project-guards", True, {
+        "lib/guardas.ts": (
+            "export async function denyUnlessAdmin() {\n"
+            "  const s = await auth();\n"
+            "  if (!s) return NextResponse.json({}, { status: 403 });\n"
+            "  return null;\n}\n"
+        ),
+        "app/api/admin/status/route.ts": (
+            "export async function GET() { const r = await denyUnlessAdmin(); if (r) return r; return Response.json([]); }\n"
+        ),
+        "app/api/admin/users/[id]/route.ts": (
+            "export async function DELETE(req, { params }) { await prisma.user.delete({ where: { id: params.id } }); return Response.json({}); }\n"
+        ),
+    }),
 )
 
 TAINT_CASES = (

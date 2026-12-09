@@ -1,6 +1,6 @@
 {
   "name": "open-security-agent",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "AI-powered cybersecurity team plugin for coding agents: Phase 0 stack discovery, 157 indexed knowledge and architecture notes, static access-control, taint, crypto and Kubernetes analysis, black-box scanner verification with non-LLM oracles, findings and fixes reports, evidence-led Red Team review, systemic fixes, and automated retesting.",
   "author": {
     "name": "Bernardo Araújo Iannini",

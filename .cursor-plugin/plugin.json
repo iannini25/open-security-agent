@@ -1,7 +1,7 @@
 {
   "name": "open-security-agent",
   "displayName": "Open Security Agent",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "AI-powered cybersecurity team plugin for Cursor and coding agents: Phase 0 stack discovery, 151 indexed knowledge and architecture notes, static access-control, taint, crypto and Kubernetes analysis, findings and fixes reports, evidence-led Red Team review, systemic fixes, and automated retesting.",
   "author": {
     "name": "Bernardo Araújo Iannini",

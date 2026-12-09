@@ -61,11 +61,45 @@ Static closure requires a finding to disappear and the same path to have differe
 
 Completeness is judged per analyzer. When one analyzer stops at a limit, only its own findings become *not verifiable*; fixes found by the analyzers that finished still count. The JSON carries a `verification` block (`verified`, `partial` or `not-verifiable`, the reasons, and how many actionable findings could be checked), and the report headline says *Not verifiable: the scan was incomplete* with the analyzer and limit instead of showing 0 fixed. *Still open* and *New* count actionable findings only; planning items are listed but not counted.
 
+## Work confirmed by hand
+
+Most real problems in the pilots were found by reviewers working through the method, outside what the analyzers see. `fixes-report --manual ledger.md` counts that work. Write one finding per line:
+
+```markdown
+- [x] M1 | medium | src/app/api/admin/users/[id]/route.ts:35 | role check missing on user creation | commit 4f2a9c1
+- [ ] M2 | low | infra/nginx/nginx.conf | session tickets without key rotation
+- [~] M3 | low | src/app/api/invites/route.ts | resend invite has no role check | owner decision
+```
+
+`[x]` is fixed, `[ ]` open, `[~]` accepted by the owner; severity and location may be left empty, and a markdown table with id, severity, status, location, title and evidence columns works too. `ledger-import ledger.md --out manual.json` turns it into `manual-findings@1` JSON. The report then shows two numbers: the analyzers' own rate, verified by file hashes, and a combined rate where reviewer-attested fixes count too. Owner-accepted items leave the denominator, and a fix attested without evidence (commit, PR or test) is counted with a warning. The tool does not re-check attested fixes.
+
+## Project guards
+
+`route-audit` reads each handler and the functions it calls. A function that reads the caller's identity (`auth()`, `getServerSession`, a JWT verify, the `Authorization` header, `request.user`) and denies with 401/403 or a login redirect is a guard; so is any function that calls a guard. A route that calls one is guarded, and a Next.js `middleware.ts` whose matcher covers the route counts as app-level protection (low). A name counts only when every definition of it qualifies, so a like-named helper elsewhere cannot hide a gap. With `--split`, guards are learned across the whole repository, so a helper in `packages/auth` protects routes in `apps/web`.
+
+Severity follows what the reader could see. *High*: a write next to guarded routes whose body never reads identity. *Medium, needs validation*: the handler reads identity without denying, or the reader did not inspect the body (Go, Spring). If the project authorizes through a helper the reader cannot follow, name it with `--guards name1,name2` or in `.osa.toml`:
+
+```toml
+[route-audit]
+guards = ["requireTenantAdmin", "withOwner"]
+```
+
+The JSON lists the learned and declared guards under `project_guards`, so a reviewer can check what was trusted.
+
+## Local files and mirrors
+
+Paths excluded by the repository's `.gitignore` files and `.git/info/exclude` are not analyzed; the assessment lists them under `local_only` and the plan names them. `--include-ignored` analyzes them. An agent skill installed in two places (`.claude/skills` and `.agents/skills`) is audited once and the copy is named on its findings; limits count distinct files. A discovery listing cap (`listed-sinks>500`) shortens the sample shown, not the analysis, so it no longer makes a run partial.
+
+## PDF output
+
+Every report is also written as a PDF next to its HTML or markdown: `findings-report.pdf` and `remediation-plan.pdf` from `assess`, a PDF next to the `fixes-report`, `remediation-plan` and `final-report --out` outputs. The PDF uses the standard PDF fonts and needs no extra package. `--no-pdf` skips it.
+
 ## Limits, monorepos and parts
 
 Each analyzer reads within fixed budgets so a scan always ends. When a budget is reached, the analyzer is marked incomplete and `limits_reached` names it, for example `review-manifests: kubernetes-files>2000`. The command line prints the same list.
 
 - `--max-manifest-files N` raises the Kubernetes file budget. Only files with a `kind` or `apiVersion` key count toward it; `package.json`, translations and CI files are set aside by a byte check.
+- `--max-skill-files N` raises the number of distinct agent skill files read (default 500).
 - `--max-skill-file-kb N` raises the largest agent skill file read. A larger file becomes an `unaudited-large-file` finding to split or pin, not an incomplete scan.
 - `--split 'apps/*,packages,infra'` assesses each part on its own and merges them into one report, with an agent-harness pass on the repository root. A limit in one part stays in that part.
 - `--path-prefix apps/api` is for scanning one part by hand: paths and finding IDs then match a whole-repository scan, so accepted-risk exceptions keep applying.

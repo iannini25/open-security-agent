@@ -8,7 +8,7 @@ Each target was cloned with `git clone --depth 1` and the commit recorded. Targe
 
 ## Studies
 
-The [first production pilot](first-production-pilot.md) (2026-12-07, version 0.13.0) ran on private software, so it reports aggregate numbers only: precision by finding group, coverage against five auditor agents and the production host, and each toolkit change it caused.
+The [first production pilot](first-production-pilot.md) (2026-12-07, version 0.13.0) ran on private software, so it reports aggregate numbers only: precision by finding group, coverage against five auditor agents and the production host, and each toolkit change it caused. The [second and third production pilots](pilots-2-and-3.md) (December 2026, versions 0.15.0 and 0.16.0) map each false-positive and reporting root cause to the change and regression test that now pins it.
 
 | Study | Target | Pinned commit | Commands | Headline numbers |
 | --- | --- | --- | --- | --- |

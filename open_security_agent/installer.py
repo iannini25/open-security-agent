@@ -61,7 +61,7 @@ When performing a security review, architecture audit, or vulnerability fix, fol
 
 ANTIGRAVITY_RULE = """# Open Security Agent
 
-For security reviews and architecture audits, start with the `cybersec-discovery` skill in `.agents/skills/` to fingerprint the software stack, map trust boundaries and STRIDE threats, and select the matching specialist playbooks. Run `uvx open-security-agent@0.16.0 search "<topic>"` to query the bundled knowledge catalog. Challenge every finding against evidence before proposing fixes and verify remediations with regression tests.
+For security reviews and architecture audits, start with the `cybersec-discovery` skill in `.agents/skills/` to fingerprint the software stack, map trust boundaries and STRIDE threats, and select the matching specialist playbooks. Run `uvx open-security-agent@0.17.0 search "<topic>"` to query the bundled knowledge catalog. Challenge every finding against evidence before proposing fixes and verify remediations with regression tests.
 """
 
 
