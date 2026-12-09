@@ -368,8 +368,11 @@ def _package_pin(command, args):
     return runner, "unpinned"
 
 
-def _secret_findings(server, label):
-    """Keys whose values are literal credentials. Only key names are reported."""
+def _credential_locations(server, label):
+    """Where a literal credential sits ("env.API_KEY", "headers.Authorization", "args[3]", "url").
+
+    Only these location labels leave this function; the values are read to decide, never returned.
+    """
     keys = []
     for key, value in server["env"].items():
         if not isinstance(value, str):
@@ -542,7 +545,7 @@ def _review_servers(report, data, kind, rel, text):
         scheme, host = _remote_host(server["url"])
         signature = (f"{server['transport']}:{server['url']}" if server["url"]
                      else f"{server['transport']}:{server['command']} {' '.join(str(a) for a in server['args'])}")
-        secrets = _secret_findings(server, name)
+        credential_fields = _credential_locations(server, name)
         inventory.append({
             "path": rel, "name": name[:120], "transport": server["transport"][:20], "runner": runner,
             "pin": pin, "remote": bool(server["url"]), "disabled": server["disabled"],
@@ -550,7 +553,7 @@ def _review_servers(report, data, kind, rel, text):
             "fingerprint": _fingerprint({"signature": signature, "env_keys": sorted(map(str, server["env"]))}),
             "_signature": hashlib.sha256(signature.encode("utf-8")).hexdigest()[:16],
         })
-        for key in secrets:
+        for key in credential_fields:
             report.add("hardcoded-secret", rel, line, f"{name}: {key}")
         if pin == "unpinned":
             report.add("mcp-unpinned-package", rel, line, f"{name} ({runner})")
