@@ -11,7 +11,7 @@ from pathlib import Path
 from . import (
     agent_config, assess, assessment, blackbox, remediation, authz_replay, catalog, coverage, crypto_evidence, crypto_inventory, discover,
     final_report, finding, findings_ledger, host_evidence, html_reports, installer, manifests, pqc_readiness,
-    public_response, route_audit, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
+    public_response, route_audit, compose, edge_config, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
 )
 from .inputs import read_bounded, read_scoped
 from .aws import triage_aws
@@ -196,6 +196,10 @@ def main():
     ra.add_argument("--scope", type=Path, required=True)
     ra.add_argument("--max-files", type=int, default=route_audit.MAX_FILES)
     ra.add_argument("--guards", action="append", default=[], metavar="NAME,NAME", help="project authorization helpers to treat as guards, comma separated (also read from `.osa.toml` [route-audit] guards)")
+    edg = commands.add_parser("edge-config", help="review nginx edge configuration (real IP trust, TLS, PQ groups, HSTS)")
+    edg.add_argument("--scope", type=Path, required=True)
+    cmp_ = commands.add_parser("compose", help="review Docker Compose service hardening")
+    cmp_.add_argument("--scope", type=Path, required=True)
     ts = commands.add_parser("taint-slice", help="trace untrusted input to sensitive sinks across functions, statically")
     ts.add_argument("--scope", type=Path, required=True)
     ts.add_argument("--max-files", type=int, default=taint_slice.MAX_FILES)
@@ -418,6 +422,10 @@ def main():
     elif args.command == "agent-config":
         baseline = finding.parse(read_bounded(args.baseline)) if args.baseline else None
         data = agent_config.audit_agent_config(args.scope, baseline=baseline)
+    elif args.command == "edge-config":
+        data = edge_config.audit_directory(args.scope)
+    elif args.command == "compose":
+        data = compose.audit_directory(args.scope)
     elif args.command == "route-audit":
         data = route_audit.audit_routes(args.scope, max_files=args.max_files, guards=args.guards)
     elif args.command == "assess":

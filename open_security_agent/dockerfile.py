@@ -6,6 +6,7 @@ confirmed weakness. Only the final stage is checked, because that is the image t
 an earlier stage that runs as root only prepares files.
 """
 import hashlib
+from datetime import date
 import json
 import os
 import re
@@ -35,7 +36,61 @@ RULES = {
                           "Pin the base image by digest (image@sha256:<64 hex>) so a rebuild uses the same bytes."),
     "curl-pipe-shell": ("high", "CWE-494",
                         "Download the script, verify its checksum, and run the reviewed file instead of piping it to a shell."),
+    "eol-runtime": ("medium", "CWE-1104",
+                    "The runtime in the final image is past its upstream end of life and no longer gets security fixes; "
+                    "move to a supported release."),
+    "eol-runtime-soon": ("low", "CWE-1104",
+                         "The runtime in the final image reaches its upstream end of life within 120 days; plan the upgrade."),
 }
+# Upstream end-of-life dates (release schedules of each project), as known when this table was written.
+# A runtime missing from the table is not judged. Go supports the two newest minor releases.
+EOL_TABLE_AS_OF = "2026-06"
+EOL = {
+    "node": {"14": "2023-04-30", "16": "2023-09-11", "17": "2022-06-01", "18": "2025-04-30", "19": "2023-06-01",
+             "20": "2026-04-30", "21": "2024-06-01", "22": "2027-04-30", "23": "2025-06-01", "24": "2028-04-30",
+             "25": "2026-06-01"},
+    "python": {"3.6": "2021-12-23", "3.7": "2023-06-27", "3.8": "2024-10-07", "3.9": "2025-10-31", "3.10": "2026-10-31",
+               "3.11": "2027-10-31", "3.12": "2028-10-31", "3.13": "2029-10-31"},
+    "golang": {"1.20": "2024-02-06", "1.21": "2024-08-13", "1.22": "2025-02-11", "1.23": "2025-08-12", "1.24": "2026-02-10"},
+    "ruby": {"2.7": "2023-03-31", "3.0": "2024-04-23", "3.1": "2025-03-26", "3.2": "2026-03-31", "3.3": "2027-03-31"},
+    "php": {"7.4": "2022-11-28", "8.0": "2023-11-26", "8.1": "2025-12-31", "8.2": "2026-12-31", "8.3": "2027-12-31"},
+}
+RUNTIME_ALIASES = {"node": "node", "nodejs": "node", "python": "python", "golang": "golang", "go": "golang",
+                   "ruby": "ruby", "php": "php"}
+
+
+def _runtime_version(image):
+    """('node', '20') for node:20-alpine, docker.io/library/python:3.9-slim, golang:1.22.3; else None."""
+    reference = image.rsplit("/", 1)[-1]
+    if ":" not in reference:
+        return None
+    name, tag = reference.split(":", 1)
+    runtime = RUNTIME_ALIASES.get(name.lower())
+    if runtime is None:
+        return None
+    match = re.match(r"(\d+)(?:\.(\d+))?", tag)
+    if not match:
+        return None
+    major, minor = match.group(1), match.group(2)
+    if runtime == "node":
+        return runtime, major
+    return (runtime, f"{major}.{minor}") if minor is not None else None
+
+
+def _check_eol(findings, path, stage, as_of):
+    image = stage["image"] or ""
+    found = _runtime_version(image)
+    if not found:
+        return
+    runtime, version = found
+    end = EOL.get(runtime, {}).get(version)
+    if not end:
+        return
+    today = as_of or date.today().isoformat()
+    if end <= today:
+        findings.append(_finding("eol-runtime", path, stage["line"], f"{image} (end of life {end})"))
+    elif (date.fromisoformat(end) - date.fromisoformat(today)).days <= 120:
+        findings.append(_finding("eol-runtime-soon", path, stage["line"], f"{image} (end of life {end})"))
 REMOTE_URL = re.compile(r"^(?:https?|git\+https?)://", re.IGNORECASE)
 JSON_FIRST = re.compile(r'\[\s*"([^"]{1,512})"')
 SHELL_PIPE = re.compile(r"\b(?:curl|wget)\b[^|;&]{0,400}\|\s*(?:sudo\s+(?:-E\s+)?)?(?:\S*/)?(?:ba|z|da|k)?sh\b",
@@ -158,7 +213,7 @@ def _check_user(findings, path, stage):
         findings.append(_finding("root-user", path, user_line, user))
 
 
-def analyze(raw, path=None, *, image_digests=False):
+def analyze(raw, path=None, *, image_digests=False, as_of=None):
     """Check one Dockerfile's final stage."""
     if len(raw) > MAX_BYTES:
         raise ValueError(f"Input exceeds {MAX_BYTES} bytes")
@@ -178,6 +233,7 @@ def analyze(raw, path=None, *, image_digests=False):
     findings = []
     if final is not None:
         _check_from(findings, path, final, aliases, image_digests)
+        _check_eol(findings, path, final, as_of)
         _check_user(findings, path, final)
         for instruction, argument, line in final["instructions"]:
             if instruction == "ADD":
@@ -209,7 +265,7 @@ def _dockerfile_name(name):
     return lowered == "dockerfile" or lowered.startswith("dockerfile.") or lowered.endswith(".dockerfile")
 
 
-def audit_directory(scope, *, max_files=MAX_FILES, image_digests=False):
+def audit_directory(scope, *, max_files=MAX_FILES, image_digests=False, as_of=None):
     """Review every Dockerfile under a scoped directory without following symbolic links."""
     if not (1 <= max_files <= MAX_FILES):
         raise ValueError(f"max_files must be between 1 and {MAX_FILES}")
@@ -260,7 +316,7 @@ def audit_directory(scope, *, max_files=MAX_FILES, image_digests=False):
                 skipped["binary"] += 1
                 continue
             files_scanned += 1
-            report = analyze(raw, rel, image_digests=image_digests)
+            report = analyze(raw, rel, image_digests=image_digests, as_of=as_of)
             entries.append(f"{rel}:{report['source_sha256']}")
             findings.extend(report["findings"])
             if report["findings"]:

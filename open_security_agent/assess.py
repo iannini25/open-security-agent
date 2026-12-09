@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import scope_walk
-from . import (__version__, agent_config, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
+from . import (__version__, agent_config, compose, edge_config, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
                route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
 
@@ -170,6 +170,20 @@ def _dockerfiles(collector, report):
             detail={"rule": f["rule"], "guidance": f["guidance"]})
 
 
+def _as_of_date(value):
+    """The exceptions/EOL reference date as YYYY-MM-DD, or None for today."""
+    if not value:
+        return None
+    return str(value)[:10]
+
+
+def _rule_findings(collector, analyzer, report, key, subject):
+    for f in report["findings"]:
+        collector.add(
+            analyzer, f"{analyzer}-{f['rule']}", f["severity"], key(f), cwe=f["cwe"], path=collector.p(f["path"]),
+            line=f["line"], title_detail=subject(f), detail={"rule": f["rule"], "guidance": f["guidance"]})
+
+
 def _skills(collector, report, parsed=frozenset()):
     for f in report["findings"]:
         if f["path"] in parsed and f["signal"] in STRUCTURALLY_REVIEWED:
@@ -240,7 +254,8 @@ LIMITS = {
 }
 
 
-APP_ANALYZERS = frozenset({"route-audit", "taint-slice", "crypto-inventory", "review-manifests", "sigma-check"})
+APP_ANALYZERS = frozenset({"route-audit", "taint-slice", "crypto-inventory", "review-manifests", "sigma-check",
+                           "dockerfile", "compose", "edge-config"})
 
 
 def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None, prefix="",
@@ -304,9 +319,19 @@ def _assess(scope, *, name, revision, scanner_exports, exceptions, as_of, prefix
         k8s = manifests.review_directory(root, max_files=caps["max_manifest_files"])
         record("review-manifests", k8s, "files_read")
         _manifests(collector, k8s)
-        docker = dockerfile.audit_directory(root, max_files=caps["max_dockerfiles"])
+        docker = dockerfile.audit_directory(root, max_files=caps["max_dockerfiles"], as_of=_as_of_date(as_of))
         record("dockerfile", docker)
         _dockerfiles(collector, docker)
+        stack = compose.audit_directory(root)
+        if stack["files_scanned"] or stack["files_skipped"]:
+            record("compose", stack)
+            _rule_findings(collector, "compose", stack, lambda f: (f["path"], f["service"], f["rule"]),
+                           subject=lambda f: f"{f['service']}: {f['observed']}")
+        edge = edge_config.audit_directory(root)
+        if edge["files_scanned"] or edge["files_skipped"]:
+            record("edge-config", edge)
+            _rule_findings(collector, "edge-config", edge, lambda f: (f["path"], f["rule"], f["observed"]),
+                           subject=lambda f: f["observed"])
     harness = agent_config.audit_agent_config(root)
     if harness["files_scanned"] or harness["files_skipped"]:
         record("agent-config", harness)
