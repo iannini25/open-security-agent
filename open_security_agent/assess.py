@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import scope_walk
-from . import (__version__, agent_config, compose, edge_config, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
+from . import (__version__, agent_config, compose, edge_config, manual_findings, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
                route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
 
@@ -545,12 +545,16 @@ def _incomplete_analyzers(before, after):
     return sorted(rows.values(), key=lambda r: (r["analyzer"], r["part"] or ""))
 
 
-def compare(before, after):
+def compare(before, after, manual=None):
     """Match finding IDs across runs and check the file evidence for each closure.
 
     Completeness is judged per analyzer: an analyzer that stopped at a limit only limits the closures of its
     own findings. An incomplete `discover` or `review-manifests` run that produced no finding no longer hides
     the fixes the other analyzers can confirm.
+
+    `manual` is a manual-findings@1 document: fixes a reviewer confirmed outside what the analyzers see.
+    They are reported as reviewer-attested next to the analyzer-verified closures, and `combined` gives the
+    rate over both, so a review whose real fixes were manual no longer reads as 0%.
     """
     for label, data in (("before", before), ("after", after)):
         if data.get("schema") != SCHEMA:
@@ -630,6 +634,23 @@ def compare(before, after):
         verification = {"state": "verified", "reasons": []}
     verification.update({"actionable_before": actionable_before, "comparable": comparable_before,
                          "not_verifiable": actionable_before - comparable_before})
+    manual_block = combined = None
+    if manual is not None:
+        manual_block = dict(manual_findings.summarize(manual), findings=manual["findings"])
+        counts_m = manual_block["counts"]
+        considered = counts_m["fixed"] + counts_m["open"]
+        denominator = (comparable_before or 0) + considered
+        combined = {
+            "fix_rate": round(100 * (actionable_fixed + counts_m["fixed"]) / denominator, 1) if denominator else None,
+            "verified_by_analyzers": actionable_fixed,
+            "attested_by_reviewer": counts_m["fixed"],
+            "attested_without_evidence": manual_block["fixed_without_evidence"],
+            "open": (comparable_before - actionable_fixed if comparable_before else 0) + counts_m["open"],
+            "accepted_by_owner": counts_m["accepted"] + counts_m["wont-fix"],
+            "basis": "Analyzer-verified closures require the finding to disappear and its file hash to change; "
+                     "reviewer-attested fixes come from the manual ledger and are not re-checked by the tool. "
+                     "Owner-accepted items are left out of the denominator.",
+        }
     return {
         "schema": COMPARE_SCHEMA,
         "generated_at": _now(),
@@ -644,6 +665,7 @@ def compare(before, after):
         "accepted_risk": sum(1 for f in after["findings"] if risk_exceptions.accepted(f)),
         "fix_rate": round(100 * actionable_fixed / comparable_before, 1) if comparable_before else None,
         "verification": verification,
+        **({"manual": manual_block, "combined": combined} if manual_block is not None else {}),
         "incomplete_analyzers": incomplete,
         "by_severity": {"before": by_severity(before["findings"]), "fixed": by_severity(confirmed),
                         "open": by_severity(still_open), "new": by_severity(new)},

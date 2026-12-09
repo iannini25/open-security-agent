@@ -24,6 +24,13 @@ TEXT = {
         "coverage": "What was analysed", "analyzer": "Analyzer", "complete": "Complete", "yes": "yes", "no": "no",
         "all_findings": "All findings", "location": "Location", "none": "Nothing in this group.",
         "fix_rate": "Fix rate", "fixed": "Fixed", "still_open": "Still open", "new": "New",
+        "combined_rate": "Fix rate (analyzers + review)", "verified_by_analyzers": "Verified by analyzers",
+        "attested_by_reviewer": "Attested by reviewer", "accepted_by_owner": "Accepted by owner",
+        "manual_title": "Findings confirmed by manual review", "manual_note": "Fixes in this list were attested by the "
+        "reviewer in the manual ledger; the tool did not re-check them. Analyzer-verified closures are listed above.",
+        "manual_no_evidence": "{n} attested fix(es) have no evidence (commit, PR or test). Add it to the ledger.",
+        "status_fixed": "Fixed", "status_open": "Open", "status_accepted": "Accepted by owner", "status_wont-fix": "Won't fix",
+        "evidence_col": "Evidence",
         "files_changed": "Files changed", "before": "Before", "after": "After",
         "progress": "Progress by severity", "fixed_list": "What was fixed",
         "unverified": "No longer detected; closure needs review",
@@ -59,6 +66,13 @@ TEXT = {
         "coverage": "O que foi analisado", "analyzer": "Analisador", "complete": "Completo", "yes": "sim", "no": "não",
         "all_findings": "Todos os achados", "location": "Local", "none": "Nada neste grupo.",
         "fix_rate": "Taxa de correção", "fixed": "Corrigidos", "still_open": "Ainda abertos", "new": "Novos",
+        "combined_rate": "Taxa de correção (análise + revisão)", "verified_by_analyzers": "Verificados pela análise",
+        "attested_by_reviewer": "Atestados pelo revisor", "accepted_by_owner": "Aceitos pelo dono",
+        "manual_title": "Achados confirmados na revisão manual", "manual_note": "As correções desta lista foram atestadas "
+        "pelo revisor no ledger manual; a ferramenta não as reconferiu. As verificadas pela análise estão acima.",
+        "manual_no_evidence": "{n} correção(ões) atestada(s) sem evidência (commit, PR ou teste). Acrescente no ledger.",
+        "status_fixed": "Corrigido", "status_open": "Aberto", "status_accepted": "Aceito pelo dono", "status_wont-fix": "Não será corrigido",
+        "evidence_col": "Evidência",
         "files_changed": "Arquivos alterados", "before": "Antes", "after": "Depois",
         "progress": "Progresso por gravidade", "fixed_list": "O que foi corrigido",
         "unverified": "Achados ausentes que precisam de revisão",
@@ -491,7 +505,17 @@ def fixes_report(comparison, lang="en"):
     rate_label = f"{rate:g}%" if rate is not None else (t["not_verifiable"] if verification.get("actionable_before") else "—")
     still_open = c.get("still_open_actionable", c["still_open"])
     new_count = c.get("new_actionable", c["new"])
-    body.append('<div class="stats">' + _stat(rate_label, t["fix_rate"], hero=True)
+    combined = comparison.get("combined")
+    if combined:
+        combined_label = f'{combined["fix_rate"]:g}%' if combined["fix_rate"] is not None else "—"
+        body.append('<div class="stats">' + _stat(combined_label, t["combined_rate"], hero=True)
+                    + _stat(combined["verified_by_analyzers"], t["verified_by_analyzers"])
+                    + _stat(combined["attested_by_reviewer"], t["attested_by_reviewer"])
+                    + _stat(combined["open"], t["still_open"])
+                    + _stat(combined["accepted_by_owner"], t["accepted_by_owner"]) + "</div>")
+        if combined["attested_without_evidence"]:
+            body.append(f'<div class="warn">{escape(t["manual_no_evidence"].format(n=combined["attested_without_evidence"]))}</div>')
+    body.append('<div class="stats">' + _stat(rate_label, t["fix_rate"], hero=not combined)
                 + _stat(c["fixed"], t["fixed"]) + _stat(still_open, t["still_open"]) + _stat(new_count, t["new"])
                 + _stat(comparison["files_changed"], t["files_changed"]) + "</div>")
 
@@ -534,5 +558,19 @@ def fixes_report(comparison, lang="en"):
                     f'<p class="muted">{escape(t["unverified_note"])}</p>' + _grouped(comparison["fixed_unverified"], t, lang, evidence, ()))
     body.append(f'<h2>{escape(t["open_list"])} <span class="muted">({c["still_open"]})</span></h2>' + _grouped(comparison["still_open"], t, lang))
     body.append(f'<h2>{escape(t["new_list"])} <span class="muted">({c["new"]})</span></h2>' + _grouped(comparison["new"], t, lang))
+    manual = comparison.get("manual")
+    if manual:
+        order = {"fixed": 0, "open": 1, "accepted": 2, "wont-fix": 3}
+        rank = {k: i for i, k in enumerate(("critical", "high", "medium", "low", "info", "unrated"))}
+        rows = []
+        for item in sorted(manual["findings"], key=lambda f: (order.get(f["status"], 9), rank.get(f["severity"], 9), f["id"])):
+            where = f'{item["path"]}{":" + str(item["line"]) if item.get("line") else ""}' if item.get("path") else ""
+            rows.append(f'<tr><td class="mono">{escape(item["id"])}</td><td>{_chip(item["severity"], t)}</td>'
+                        f'<td>{escape(t.get("status_" + item["status"], item["status"]))}</td>'
+                        f'<td><b>{escape(item["title"])}</b>' + (f'<div class="muted small mono">{escape(where)}</div>' if where else "")
+                        + f'</td><td class="small">{escape(item.get("evidence") or "—")}</td></tr>')
+        body.append(f'<h2>{escape(t["manual_title"])} <span class="muted">({manual["total"]})</span></h2>'
+                    f'<p class="muted">{escape(t["manual_note"])}</p><div class="card"><table><thead><tr><th>ID</th><th></th>'
+                    f'<th></th><th></th><th>{escape(t["evidence_col"])}</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
     body.append(f'<div class="foot">{escape(t["fix_basis"])} {escape(t["basis"])}</div>')
     return _page(t["fixes_title"], lang, "".join(body))

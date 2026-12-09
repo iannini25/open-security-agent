@@ -11,7 +11,7 @@ from pathlib import Path
 from . import (
     agent_config, assess, assessment, blackbox, remediation, authz_replay, catalog, coverage, crypto_evidence, crypto_inventory, discover,
     final_report, finding, findings_ledger, host_evidence, html_reports, installer, manifests, pqc_readiness,
-    public_response, route_audit, compose, edge_config, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
+    public_response, route_audit, compose, edge_config, manual_findings, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
 )
 from .inputs import read_bounded, read_scoped
 from .aws import triage_aws
@@ -244,6 +244,11 @@ def main():
     xrep.add_argument("--out", type=Path, required=True)
     xrep.add_argument("--json", type=Path, help="also write the comparison as JSON")
     xrep.add_argument("--lang", choices=("en", "pt"), default="en")
+    xrep.add_argument("--manual", type=Path, help="findings confirmed and fixed by hand: a markdown checklist "
+                      "(`- [x] ID | severity | path:line | title | evidence`) or manual-findings@1 JSON")
+    limp = commands.add_parser("ledger-import", help="turn a markdown checklist or table of manual findings into manual-findings@1 JSON")
+    limp.add_argument("ledger", type=Path)
+    limp.add_argument("--out", type=Path, required=True)
     sig = commands.add_parser("sigma-check", help="validate one Sigma rule or a scoped directory of Sigma rules")
     sig.add_argument("rule", nargs="?")
     sig.add_argument("--scope", type=Path, required=True)
@@ -474,12 +479,19 @@ def main():
         _write(args.out, html_reports.findings_report(assess.load(args.assessment), args.lang))
         data = {"report": str(args.out)}
     elif args.command == "fixes-report":
-        comparison = assess.compare(assess.load(args.before), assess.load(args.after))
+        manual = manual_findings.load(read_bounded(args.manual)) if args.manual else None
+        comparison = assess.compare(assess.load(args.before), assess.load(args.after), manual=manual)
         _write(args.out, html_reports.fixes_report(comparison, args.lang))
         if args.json:
             _write(args.json, json.dumps(comparison, indent=2, ensure_ascii=False))
         data = {"report": str(args.out), "fix_rate": comparison["fix_rate"], "verification": comparison["verification"],
                 "counts": comparison["counts"], "warnings": comparison["warnings"]}
+        if "combined" in comparison:
+            data["combined"] = {k: v for k, v in comparison["combined"].items() if k != "basis"}
+    elif args.command == "ledger-import":
+        document = manual_findings.load(read_bounded(args.ledger))
+        _write(args.out, json.dumps(document, indent=2, ensure_ascii=False))
+        data = {"manual_findings": str(args.out), **manual_findings.summarize(document)}
     elif args.command == "taint-slice":
         data = taint_slice.slice_repository(args.scope, max_files=args.max_files)
         if not data["complete"]:
