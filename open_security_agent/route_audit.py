@@ -443,10 +443,10 @@ JAVA_ANNOTATION = re.compile(r"@([A-Za-z_][\w.]*)")
 def _java_strip_comments(text):
     """Blank comments while keeping string literals intact, so annotations inside comments are ignored."""
     def blank(match):
-        token = match.group(0)
-        if token.startswith(("//", "/*")):
-            return re.sub(r"[^\n]", " ", token)
-        return token
+        piece = match.group(0)
+        if piece.startswith(("//", "/*")):
+            return re.sub(r"[^\n]", " ", piece)
+        return piece
     return re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/', blank, text, flags=re.S)
 
 

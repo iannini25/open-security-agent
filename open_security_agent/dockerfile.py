@@ -125,14 +125,14 @@ def _instructions(text):
 
 def _from_target(argument):
     """The image a FROM names and, when present, the stage alias it declares."""
-    tokens = [token for token in argument.split() if not token.startswith("--")]
-    if not tokens:
+    words = [word for word in argument.split() if not word.startswith("--")]
+    if not words:
         return "", None
     alias = None
-    for position, token in enumerate(tokens):
-        if token.upper() == "AS" and position + 1 < len(tokens):
-            alias = tokens[position + 1]
-    return tokens[0], alias
+    for position, word in enumerate(words):
+        if word.upper() == "AS" and position + 1 < len(words):
+            alias = words[position + 1]
+    return words[0], alias
 
 
 def _is_stage_reference(image, aliases):

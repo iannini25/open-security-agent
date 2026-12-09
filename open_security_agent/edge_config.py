@@ -71,8 +71,8 @@ RULES = {
 }
 
 
-def _tokens(text):
-    """Yield nginx tokens: words (quotes kept as one word), ';', '{', '}' with their line number."""
+def _lexemes(text):
+    """Yield nginx lexemes: words (quotes kept as one word), ';', '{', '}' with their line number."""
     i, n, line = 0, len(text), 1
     while i < n:
         c = text[i]
@@ -109,17 +109,17 @@ def parse(text):
     """A tree of {'name', 'args', 'line', 'children'} nodes; unbalanced braces raise ValueError."""
     root = {"name": "", "args": [], "line": 0, "children": []}
     stack, words, first_line = [root], [], None
-    for token, line in _tokens(text):
-        if token == ";":
+    for lexeme, line in _lexemes(text):
+        if lexeme == ";":
             if words:
                 stack[-1]["children"].append({"name": words[0], "args": words[1:], "line": first_line, "children": []})
             words, first_line = [], None
-        elif token == "{":
+        elif lexeme == "{":
             node = {"name": words[0] if words else "", "args": words[1:], "line": first_line or line, "children": []}
             stack[-1]["children"].append(node)
             stack.append(node)
             words, first_line = [], None
-        elif token == "}":
+        elif lexeme == "}":
             if len(stack) == 1:
                 raise ValueError("unbalanced '}'")
             stack.pop()
@@ -127,7 +127,7 @@ def parse(text):
         else:
             if not words:
                 first_line = line
-            words.append(token)
+            words.append(lexeme)
     if len(stack) != 1:
         raise ValueError("unclosed block")
     return root
