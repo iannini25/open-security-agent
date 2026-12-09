@@ -35,6 +35,8 @@ TEXT = {
         "incomplete": "Scan incomplete. Limits reached", "incomplete_hint": "Fixes in these analyzers cannot be confirmed later. Raise the limit or use `assess --split`.",
         "mapped": "What was mapped", "stacks": "Stacks", "parts": "Parts", "analyzers": "Analyzers",
         "not_covered": "What this scan does not cover",
+        "local_only": "Local files ignored by git, not analysed ({n})",
+        "guards_hint": "If the project authorizes through its own helper that was not recognised, rerun with `--guards name1,name2` (or list them under `[route-audit] guards` in `.osa.toml`).",
         "not_covered_list": ["Business logic and authorization per object (IDOR), which need a reviewer or an authorization replay.",
                              "The running production system: host hardening, cron jobs, backups, data retention and logs. Use `host-evidence` on read-only command output.",
                              "Privacy and data-protection duties (LGPD, GDPR) beyond the code patterns above."],
@@ -58,6 +60,8 @@ TEXT = {
         "incomplete": "Varredura incompleta. Limites atingidos", "incomplete_hint": "Correções nesses analisadores não poderão ser confirmadas depois. Aumente o limite ou use `assess --split`.",
         "mapped": "O que foi mapeado", "stacks": "Tecnologias", "parts": "Partes", "analyzers": "Analisadores",
         "not_covered": "O que esta varredura não cobre",
+        "local_only": "Arquivos locais ignorados pelo git, não analisados ({n})",
+        "guards_hint": "Se o projeto autoriza por uma função própria que não foi reconhecida, rode de novo com `--guards nome1,nome2` (ou liste em `[route-audit] guards` no `.osa.toml`).",
         "not_covered_list": ["Lógica de negócio e autorização por objeto (IDOR), que precisam de um revisor ou de um replay de autorização.",
                              "O sistema em produção: endurecimento do servidor, cron, backups, retenção de dados e logs. Use `host-evidence` sobre a saída de comandos somente leitura.",
                              "Deveres de privacidade e proteção de dados (LGPD, GDPR) além dos padrões de código acima."],
@@ -96,6 +100,10 @@ def _location(f):
 def plan_markdown(report, lang="en"):
     """Markdown plan: every finding, the work grouped by severity and type, delivery targets, and the approval ask."""
     t = TEXT["pt" if lang == "pt" else "en"]
+    labels = html_reports.TEXT["pt" if lang == "pt" else "en"]["sev"]
+
+    def sev_label(severity):
+        return labels.get(severity, severity).lower()
     findings = report["findings"]
     actionable = [f for f in findings if f["severity"] != "info" and not risk_exceptions.accepted(f)]
     planning = [f for f in findings if f["severity"] == "info"]
@@ -106,7 +114,7 @@ def plan_markdown(report, lang="en"):
            f"- **{t['generated']}:** {report['generated_at']} · open-security-agent {report.get('tool_version', '')}", ""]
     out += [f"## {t['summary']}", "",
             f"- **{len(actionable)}** {t['actionable']} ("
-            + ", ".join(f"{sum(1 for f in actionable if f['severity'] == s)} {s}" for s in SEVERITY_ORDER
+            + ", ".join(f"{sum(1 for f in actionable if f['severity'] == s)} {sev_label(s)}" for s in SEVERITY_ORDER
                         if any(f["severity"] == s for f in actionable)) + ")" if actionable else f"- {t['none']}",
             f"- **{len(planning)}** {t['planning']} · **{len(accepted)}** {t['accepted']} · **{len(report.get('files', {}))}** {t['files']}"]
     if report.get("complete", True):
@@ -120,6 +128,10 @@ def plan_markdown(report, lang="en"):
     names = sorted({a["analyzer"] for a in report.get("analyzers", [])})
     out += [f"- **{t['analyzers']}:** {', '.join(names)}", "", f"## {t['not_covered']}", ""]
     out += [f"- {line}" for line in t["not_covered_list"]]
+    local = report.get("local_only") or {}
+    if local.get("count"):
+        out += ["", f"**{t['local_only'].format(n=local['count'])}:** " + ", ".join(f"`{p}`" for p in local["paths"][:30])
+                + (" …" if local["count"] > 30 else "")]
 
     out += ["", f"## {t['findings']}", ""]
     if not actionable:
@@ -133,7 +145,7 @@ def plan_markdown(report, lang="en"):
         for category, items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             step += 1
             name, meaning, how = html_reports._entry(category, "pt" if lang == "pt" else "en")
-            out += [f"### {step}. {name} · {severity} · {len(items)}", ""]
+            out += [f"### {step}. {name} · {sev_label(severity)} · {len(items)}", ""]
             if meaning:
                 out.append(meaning)
             if how:
@@ -145,12 +157,15 @@ def plan_markdown(report, lang="en"):
                 places.setdefault((f.get("path"), f.get("line"), f.get("subject")), []).append(f)
             for (path, line, subject), group in list(places.items())[:MAX_LOCATIONS]:
                 first = group[0]
-                guidance = (first.get("detail") or {}).get("guidance")
+                # Item guidance is written in English; a plan in another language keeps the translated advice above.
+                guidance = (first.get("detail") or {}).get("guidance") if lang == "en" else None
                 ids = ", ".join(f"`{f['id']}`" for f in group)
                 out.append(f"- {_location(first)}" + (f" ({subject})" if subject and path else "")
                            + (f": {guidance}" if guidance else "") + f" · id {ids}")
             if len(places) > MAX_LOCATIONS:
                 out.append(f"- {t['more'].format(n=len(places) - MAX_LOCATIONS)}")
+            if category == "missing-auth-guard":
+                out += ["", t["guards_hint"]]
             out.append("")
     if planning:
         out += [f"## {t['planning_title']}", ""]

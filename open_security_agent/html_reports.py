@@ -255,6 +255,126 @@ CATALOG = {
          "Follow the check's guidance and validate the rule against sample logs."),
         ("Regra de detecção precisa de ajuste", "Uma regra Sigma está sem metadados ou tem uma condição que pode não casar como esperado.",
          "Siga a orientação da verificação e valide a regra com logs de exemplo.")),
+    "dockerfile-root-user": (
+        ("Container runs as root", "The image's final stage has no USER or switches to root, so a compromised process has root inside the container.",
+         "Create a dedicated user and switch to it with USER before the final CMD."),
+        ("Contêiner roda como root", "O estágio final da imagem não define USER ou volta para root; um processo comprometido fica com root dentro do contêiner.",
+         "Crie um usuário dedicado e troque para ele com USER antes do CMD final.")),
+    "dockerfile-remote-add": (
+        ("Remote file added without verification", "ADD downloads a file from a URL at build time without checking what arrived.",
+         "Use COPY for local files, or download, verify a checksum, then extract."),
+        ("Arquivo remoto adicionado sem verificação", "O ADD baixa um arquivo de uma URL no build sem conferir o que chegou.",
+         "Use COPY para arquivos locais, ou baixe, confira o checksum e só então extraia.")),
+    "dockerfile-unpinned-base-image": (
+        ("Base image not pinned", "The base image has no tag or uses latest, so each build may pull different software.",
+         "Pin the base image to a version tag, ideally with a digest."),
+        ("Imagem base sem versão fixa", "A imagem base não tem tag ou usa latest; cada build pode puxar um software diferente.",
+         "Fixe a imagem base numa tag de versão, de preferência com digest.")),
+    "dockerfile-base-image-digest": (
+        ("Base image tag without digest", "A tag can be moved to different bytes; only a digest guarantees the same image.",
+         "Pin the base image by digest (image@sha256:...)."),
+        ("Imagem base sem digest", "Uma tag pode passar a apontar para outros bytes; só o digest garante a mesma imagem.",
+         "Fixe a imagem base pelo digest (imagem@sha256:...).")),
+    "dockerfile-curl-pipe-shell": (
+        ("Downloaded script piped into a shell", "The build runs whatever a URL returns, with no check of what it is.",
+         "Download the script, verify its checksum and run the reviewed file."),
+        ("Script baixado direto no shell", "O build executa o que a URL devolver, sem conferir o conteúdo.",
+         "Baixe o script, confira o checksum e execute o arquivo revisado.")),
+    "dockerfile-eol-runtime": (
+        ("Runtime out of support", "The runtime in the final image is past its upstream end of life and gets no security fixes.",
+         "Move the image to a supported release of the runtime and rebuild."),
+        ("Runtime fora de suporte", "O runtime da imagem final passou do fim de vida oficial e não recebe mais correções de segurança.",
+         "Troque a imagem para uma versão com suporte do runtime e refaça o build.")),
+    "dockerfile-eol-runtime-soon": (
+        ("Runtime support ending soon", "The runtime in the final image reaches its upstream end of life within 120 days.",
+         "Plan the move to a supported release before the end-of-life date."),
+        ("Suporte do runtime acabando", "O runtime da imagem final chega ao fim de vida oficial em até 120 dias.",
+         "Planeje a troca para uma versão com suporte antes da data de fim de vida.")),
+    "compose-privileged-container": (
+        ("Privileged container", "privileged: true gives the container almost every power of the host.",
+         "Remove privileged and add only the capabilities the service needs."),
+        ("Contêiner privilegiado", "privileged: true dá ao contêiner quase todos os poderes do host.",
+         "Remova o privileged e adicione só as capabilities que o serviço precisa.")),
+    "compose-docker-socket-mount": (
+        ("Docker socket mounted", "Whoever controls this container controls the host's Docker daemon, which is root on the host.",
+         "Remove the socket mount, or put a socket proxy with an allowlist in front of it."),
+        ("Socket do Docker montado", "Quem controla este contêiner controla o Docker do host, o que equivale a root no host.",
+         "Retire a montagem do socket ou coloque um proxy de socket com lista de permissões.")),
+    "compose-host-network": (
+        ("Host network mode", "The container shares the host's network stack and can reach every local service.",
+         "Use a bridge network and publish only the needed ports."),
+        ("Rede do host", "O contêiner usa a rede do host e alcança todo serviço local.",
+         "Use uma rede bridge e publique só as portas necessárias.")),
+    "compose-no-new-privileges-missing": (
+        ("Privilege escalation not blocked", "Without no-new-privileges, a setuid binary inside the container can raise its privileges.",
+         "Add security_opt: [\"no-new-privileges:true\"] to the service."),
+        ("Escalada de privilégio não bloqueada", "Sem no-new-privileges, um binário setuid dentro do contêiner pode elevar privilégios.",
+         "Adicione security_opt: [\"no-new-privileges:true\"] ao serviço.")),
+    "compose-capabilities-not-dropped": (
+        ("Linux capabilities not dropped", "The container keeps Docker's default capabilities, more than most services need.",
+         "Add cap_drop: [ALL] and cap_add back only what the service requires."),
+        ("Capabilities do Linux não removidas", "O contêiner mantém as capabilities padrão do Docker, mais do que a maioria dos serviços precisa.",
+         "Adicione cap_drop: [ALL] e devolva com cap_add só o que o serviço exige.")),
+    "compose-secret-in-command": (
+        ("Credential on the command line", "A password or token in command, entrypoint or healthcheck shows in docker inspect and process lists.",
+         "Pass it through an environment variable or a Docker secret."),
+        ("Credencial na linha de comando", "Senha ou token em command, entrypoint ou healthcheck aparece no docker inspect e na lista de processos.",
+         "Passe por variável de ambiente ou Docker secret.")),
+    "compose-literal-secret-env": (
+        ("Secret written in the Compose file", "A secret value is committed in the environment block instead of being referenced.",
+         "Reference ${VAR} from an untracked .env or use a Docker secret, and rotate the exposed value."),
+        ("Segredo escrito no Compose", "Um valor secreto está versionado no bloco environment em vez de referenciado.",
+         "Use ${VAR} de um .env fora do git ou Docker secret, e troque o valor exposto.")),
+    "compose-database-port-published": (
+        ("Database port open on every interface", "The database or cache port is published on 0.0.0.0, reachable from outside the host if the firewall allows.",
+         "Bind to 127.0.0.1 or remove the published port and use the internal network."),
+        ("Porta do banco aberta em todas as interfaces", "A porta do banco ou cache está publicada em 0.0.0.0 e fica alcançável de fora se o firewall deixar.",
+         "Ligue em 127.0.0.1 ou tire a porta publicada e use a rede interna.")),
+    "compose-unpinned-image": (
+        ("Image not pinned", "The service image has no tag or uses latest, so each pull may run different software.",
+         "Pin the image to a version tag, ideally with a digest."),
+        ("Imagem sem versão fixa", "A imagem do serviço não tem tag ou usa latest; cada pull pode rodar outro software.",
+         "Fixe a imagem numa tag de versão, de preferência com digest.")),
+    "compose-private-key-mount-writable": (
+        ("Key store mounted writable", "A private key or certificate directory is mounted read-write into the container.",
+         "Mount it read-only (:ro) unless the service must renew it."),
+        ("Chaves montadas com escrita", "Um diretório de chave privada ou certificado está montado com escrita no contêiner.",
+         "Monte como somente leitura (:ro), a menos que o serviço precise renovar.")),
+    "edge-config-trusted-proxy-header-spoofable": (
+        ("Client IP can be forged at the edge", "nginx trusts a client-IP header from public address ranges, and the origin does not make the proxy authenticate, so another tenant of the same CDN can choose the IP the app sees.",
+         "Require authenticated origin pulls (ssl_verify_client with the CDN's origin CA) or a secret header, and firewall the origin to the proxy."),
+        ("IP do cliente falsificável na borda", "O nginx confia no cabeçalho de IP vindo de faixas públicas e a origem não exige que o proxy se autentique; outro cliente do mesmo CDN pode escolher o IP que a aplicação vê.",
+         "Exija authenticated origin pull (ssl_verify_client com a CA de origem do CDN) ou um cabeçalho secreto, e feche a origem para o proxy no firewall.")),
+    "edge-config-ip-allowlist-on-spoofable-ip": (
+        ("Access decided by a forgeable IP", "allow/deny authorizes by an address the trusted-proxy header can set.",
+         "Lock the origin to the proxy first, or authorize by something the client cannot choose."),
+        ("Acesso decidido por IP falsificável", "allow/deny libera acesso por um endereço que o cabeçalho do proxy confiável pode definir.",
+         "Feche a origem para o proxy antes, ou autorize por algo que o cliente não escolhe.")),
+    "edge-config-legacy-tls-protocol": (
+        ("Old TLS versions enabled", "SSLv3, TLS 1.0 or TLS 1.1 is enabled; they have known weaknesses.",
+         "Keep only TLSv1.2 and TLSv1.3 in ssl_protocols."),
+        ("Versões antigas de TLS ligadas", "SSLv3, TLS 1.0 ou TLS 1.1 estão habilitados e têm fraquezas conhecidas.",
+         "Deixe só TLSv1.2 e TLSv1.3 em ssl_protocols.")),
+    "edge-config-pq-hybrid-group-missing": (
+        ("No post-quantum key exchange", "The TLS server offers no hybrid post-quantum group, so recorded traffic could be decrypted by a future quantum computer.",
+         "Offer X25519MLKEM768 first in ssl_ecdh_curve (OpenSSL 3.5+), keeping X25519 as fallback."),
+        ("Sem troca de chaves pós-quântica", "O servidor TLS não oferece grupo híbrido pós-quântico; tráfego gravado hoje poderia ser decifrado por um computador quântico futuro.",
+         "Ofereça X25519MLKEM768 primeiro em ssl_ecdh_curve (OpenSSL 3.5+), mantendo X25519 como alternativa.")),
+    "edge-config-session-tickets-enabled": (
+        ("TLS session tickets without key rotation", "Session tickets are on (nginx's default) with no rotated ticket keys, weakening forward secrecy.",
+         "Set ssl_session_tickets off, or rotate ssl_session_ticket_key files."),
+        ("Session tickets sem rotação de chave", "Os session tickets estão ligados (padrão do nginx) sem rotação de chave, o que enfraquece o sigilo futuro.",
+         "Use ssl_session_tickets off ou faça rotação dos arquivos ssl_session_ticket_key.")),
+    "edge-config-hsts-missing": (
+        ("HSTS header missing", "The TLS server does not tell browsers to always use HTTPS.",
+         "Add Strict-Transport-Security with max-age=31536000 and includeSubDomains, with always."),
+        ("Cabeçalho HSTS ausente", "O servidor TLS não manda o navegador usar sempre HTTPS.",
+         "Adicione Strict-Transport-Security com max-age=31536000 e includeSubDomains, com always.")),
+    "edge-config-directory-listing": (
+        ("Directory listing on", "autoindex shows the files of a directory to anyone who asks.",
+         "Turn autoindex off unless the listing is meant to be public."),
+        ("Listagem de diretório ligada", "O autoindex mostra os arquivos do diretório para qualquer um.",
+         "Desligue o autoindex, a menos que a listagem deva ser pública.")),
 }
 
 

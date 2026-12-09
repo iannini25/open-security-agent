@@ -71,32 +71,67 @@ def assemble(ledger, artifacts, manifest_pair=None):
     return report
 
 
-def markdown(report):
-    lines = ["# Security assessment handoff", "", f"Revision `{report['revision']}`", "",
-             f"Ledger SHA-256 `{report['ledger_sha256']}`", "", report["basis"], "", "## Summary", ""]
-    lines.extend(f"- {state}: {count}" for state, count in report["counts"].items())
-    lines += ["", "## Work performed and remaining actions", "",
-              "| Area | Declared | Evidence result | Methods | Next action |",
-              "| --- | --- | --- | --- | --- |"]
+PT = {
+    "title": "Entrega da avaliação de segurança", "revision": "Revisão", "ledger": "SHA-256 do ledger",
+    "summary": "Resumo", "work": "Trabalho feito e próximas ações",
+    "cols": ("Área", "Declarado", "Resultado da evidência", "Métodos", "Próxima ação"),
+    "retest": "Reteste executado da política Kubernetes", "before": "Antes", "after": "Depois", "checks": "verificações",
+    "cites": "O ledger cita os hashes de entrada: ",
+    "retest_cols": ("Regra", "Corrigidas", "Revisar após o reteste", "Sem solução após o reteste", "Sem par"),
+    "trace": "Rastro da evidência", "scope_decision": "decisão de escopo em",
+    "states": {"references-verified": "referências verificadas", "evidence-gap": "lacuna de evidência", "pending": "pendente",
+               "not-reviewed": "não revisado", "out-of-scope": "fora do escopo", "reviewed": "revisado",
+               "verified-reference": "referência verificada", "missing-document": "documento ausente",
+               "missing-pointer": "ponteiro ausente", "hash-mismatch": "hash diferente"},
+    "next": {"references-verified": "O revisor confere se as observações citadas sustentam a conclusão sobre o controle.",
+             "evidence-gap": "Fornecer o artefato exato ou corrigir o ponteiro no ledger e repetir a verificação.",
+             "pending": "Concluir a revisão declarada e registrar a evidência e o resultado.",
+             "not-reviewed": "Designar um revisor e coletar evidência, ou registrar uma decisão explícita de escopo.",
+             "out-of-scope": "Confirmar a exclusão registrada e atribuir a responsabilidade pelo risco residual."},
+    "basis": "As contagens se referem a áreas de revisão. Referências verificadas estabelecem a identidade do documento e "
+             "a existência do ponteiro. A eficácia do controle e a correção exigem evidência de resultado à parte.",
+    "retest_basis": "Observado no par de manifestos fornecido. Uma declaração sem par exige comparação manual. O "
+                    "comportamento em execução e a revisão implantada exigem evidência independente.",
+}
+
+
+def markdown(report, lang="en"):
+    pt = lang == "pt"
+
+    def state(value):
+        return PT["states"].get(value, value) if pt else value
+
+    def nxt(area):
+        return PT["next"].get(area["state"], area["next_action"]) if pt else area["next_action"]
+    lines = ["# " + (PT["title"] if pt else "Security assessment handoff"), "",
+             f"{PT['revision'] if pt else 'Revision'} `{report['revision']}`", "",
+             f"{PT['ledger'] if pt else 'Ledger SHA-256'} `{report['ledger_sha256']}`", "",
+             PT["basis"] if pt else report["basis"], "", "## " + (PT["summary"] if pt else "Summary"), ""]
+    lines.extend(f"- {state(key)}: {count}" for key, count in report["counts"].items())
+    cols = PT["cols"] if pt else ("Area", "Declared", "Evidence result", "Methods", "Next action")
+    lines += ["", "## " + (PT["work"] if pt else "Work performed and remaining actions"), "",
+              "| " + " | ".join(cols) + " |", "| --- | --- | --- | --- | --- |"]
     for area in report["areas"]:
         methods = ", ".join(area["methods"]) or "—"
-        lines.append(f"| {area['id']} | {area['declared_state']} | {area['state']} | {methods} | {area['next_action']} |")
+        lines.append(f"| {area['id']} | {state(area['declared_state'])} | {state(area['state'])} | {methods} | {nxt(area)} |")
     if "manifest_retest" in report:
         run = report["manifest_retest"]
-        lines += ["", "## Executed Kubernetes policy retest", "", run["basis"], "",
-                  f"- Before `{run['before_sha256']}` ({run['checks_executed']['before']} checks)",
-                  f"- After `{run['after_sha256']}` ({run['checks_executed']['after']} checks)", "",
-                  "Ledger cites the input hashes: " + ", ".join(
+        rcols = PT["retest_cols"] if pt else ("Rule", "Corrected", "Requires review after retest", "Unresolved after retest", "Unmatched")
+        checks = PT["checks"] if pt else "checks"
+        lines += ["", "## " + (PT["retest"] if pt else "Executed Kubernetes policy retest"), "",
+                  PT["retest_basis"] if pt else run["basis"], "",
+                  f"- {PT['before'] if pt else 'Before'} `{run['before_sha256']}` ({run['checks_executed']['before']} {checks})",
+                  f"- {PT['after'] if pt else 'After'} `{run['after_sha256']}` ({run['checks_executed']['after']} {checks})", "",
+                  (PT["cites"] if pt else "Ledger cites the input hashes: ") + ", ".join(
                       f"{stage}={value}" for stage, value in run["referenced_in_ledger"].items()), "",
-                  "| Rule | Corrected | Requires review after retest | Unresolved after retest | Unmatched |",
-                  "| --- | --- | --- | --- | --- |"]
+                  "| " + " | ".join(rcols) + " |", "| --- | --- | --- | --- | --- |"]
         for rule, counts in run["rules_requiring_followup_or_changed"].items():
             lines.append(f"| {rule} | {counts.get('corrected', 0)} | {counts.get('review', 0)} | "
                          f"{counts.get('unresolved', 0)} | {counts.get('not_comparable', 0)} |")
-    lines += ["", "## Evidence trace", ""]
+    lines += ["", "## " + (PT["trace"] if pt else "Evidence trace"), ""]
     for area in report["areas"]:
         if area["ledger_pointer"]:
-            lines.append(f"- {area['id']} — scope decision at `{area['ledger_pointer']}/reason`.")
+            lines.append(f"- {area['id']} — {PT['scope_decision'] if pt else 'scope decision at'} `{area['ledger_pointer']}/reason`.")
         for ref in area["references"]:
-            lines.append(f"  - `{ref['ledger_pointer']}` — {ref['state']}, SHA-256 `{ref['sha256']}`.")
+            lines.append(f"  - `{ref['ledger_pointer']}` — {state(ref['state'])}, SHA-256 `{ref['sha256']}`.")
     return "\n".join(lines)

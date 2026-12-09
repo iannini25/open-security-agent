@@ -11,7 +11,7 @@ from pathlib import Path
 from . import (
     agent_config, assess, assessment, blackbox, remediation, authz_replay, catalog, coverage, crypto_evidence, crypto_inventory, discover,
     final_report, finding, findings_ledger, host_evidence, html_reports, installer, manifests, pqc_readiness,
-    public_response, route_audit, compose, edge_config, manual_findings, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
+    public_response, route_audit, compose, edge_config, manual_findings, pdf, pdf_reports, secret_scan, sigma_check, skill_audit, soc_fusion, taint_slice, telemetry,
 )
 from .inputs import read_bounded, read_scoped
 from .aws import triage_aws
@@ -141,6 +141,9 @@ def main():
     handoff.add_argument("--scope", type=Path, required=True)
     handoff.add_argument("--retest-manifests", nargs=2, metavar=("BEFORE", "AFTER"), help="run local Kubernetes policy on a pair")
     handoff.add_argument("--format", choices=("json", "markdown"), default="json")
+    handoff.add_argument("--lang", choices=("en", "pt"), default="en")
+    handoff.add_argument("--out", type=Path, help="write the markdown handoff here, plus a PDF next to it")
+    handoff.add_argument("--no-pdf", action="store_true", help="with --out, skip the PDF")
     alerts = commands.add_parser("telemetry-summary", help="summarize a scoped Wazuh or Suricata alert export")
     alerts.add_argument("source", choices=telemetry.SOURCES)
     alerts.add_argument("report")
@@ -222,6 +225,7 @@ def main():
     asm.add_argument("--max-manifest-files", type=int, help=f"Kubernetes files to read (default {assess.LIMITS['max_manifest_files']})")
     asm.add_argument("--guards", action="append", default=[], metavar="NAME,NAME", help="project authorization helpers to treat as guards, comma separated (also read from `.osa.toml` [route-audit] guards)")
     asm.add_argument("--max-skill-files", type=int, help=f"unique agent skill files to read (default {assess.LIMITS['max_skill_files']})")
+    asm.add_argument("--no-pdf", action="store_true", help="skip the PDF copies of the findings report and the plan")
     asm.add_argument("--include-ignored", action="store_true",
                      help="also analyze paths the repository's .gitignore excludes (default: list them as local-only)")
     asm.add_argument("--max-skill-file-kb", type=int, help=f"largest agent skill file to read, in KB (default {assess.LIMITS['max_skill_file_kb']})")
@@ -234,16 +238,19 @@ def main():
     rplan.add_argument("assessment", type=Path)
     rplan.add_argument("--out", type=Path, required=True)
     rplan.add_argument("--lang", choices=("en", "pt"), default="en")
+    rplan.add_argument("--no-pdf", action="store_true")
     frep = commands.add_parser("findings-report", help="render the HTML findings report from an assessment.json")
     frep.add_argument("assessment", type=Path)
     frep.add_argument("--out", type=Path, required=True)
     frep.add_argument("--lang", choices=("en", "pt"), default="en")
+    frep.add_argument("--no-pdf", action="store_true")
     xrep = commands.add_parser("fixes-report", help="compare two assessments and render the HTML fixes report")
     xrep.add_argument("--before", type=Path, required=True)
     xrep.add_argument("--after", type=Path, required=True)
     xrep.add_argument("--out", type=Path, required=True)
     xrep.add_argument("--json", type=Path, help="also write the comparison as JSON")
     xrep.add_argument("--lang", choices=("en", "pt"), default="en")
+    xrep.add_argument("--no-pdf", action="store_true", help="skip the PDF copy written next to --out")
     xrep.add_argument("--manual", type=Path, help="findings confirmed and fixed by hand: a markdown checklist "
                       "(`- [x] ID | severity | path:line | title | evidence`) or manual-findings@1 JSON")
     limp = commands.add_parser("ledger-import", help="turn a markdown checklist or table of manual findings into manual-findings@1 JSON")
@@ -365,8 +372,15 @@ def main():
         else:
             pair = [read_scoped(args.scope, name) for name in args.retest_manifests] if args.retest_manifests else None
             data = final_report.assemble(read_scoped(args.scope, args.ledger), artifacts, pair)
-            if args.format == "markdown":
-                print(final_report.markdown(data))
+            if args.out:
+                text = final_report.markdown(data, args.lang)
+                _write(args.out, text)
+                written = {"handoff": str(args.out)}
+                if not args.no_pdf:
+                    written["pdf"] = str(_write_pdf(args.out, pdf.from_markdown(text)))
+                data = dict(written, counts=data["counts"])
+            elif args.format == "markdown":
+                print(final_report.markdown(data, args.lang))
                 return
     elif args.command == "telemetry-summary":
         data = telemetry.summarize(args.source, read_scoped(args.scope, args.report, limit=telemetry.MAX_BYTES))
@@ -459,13 +473,19 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         _write(out / "assessment.json", json.dumps(report, indent=2, ensure_ascii=False))
         _write(out / "findings-report.html", html_reports.findings_report(report, args.lang))
-        _write(out / "remediation-plan.md", remediation.plan_markdown(report, args.lang))
+        plan_text = remediation.plan_markdown(report, args.lang)
+        _write(out / "remediation-plan.md", plan_text)
+        if not args.no_pdf:
+            _write_pdf(out / "findings-report.pdf", pdf_reports.findings_pdf(report, args.lang))
+            _write_pdf(out / "remediation-plan.pdf", pdf.from_markdown(plan_text))
         if not report["complete"]:
             print("Incomplete assessment, limits reached: " + "; ".join(report["limits_reached"])
                   + ". Raise the limit or use --split; fixes in the affected analyzers cannot be confirmed later.",
                   file=sys.stderr)
         data = {"assessment": str(out / "assessment.json"), "report": str(out / "findings-report.html"),
-                "plan": str(out / "remediation-plan.md"), "target": report["target"],
+                "plan": str(out / "remediation-plan.md"),
+                **({} if args.no_pdf else {"pdf": [str(out / "findings-report.pdf"), str(out / "remediation-plan.pdf")]}),
+                "target": report["target"],
                 "complete": report["complete"], "limits_reached": report["limits_reached"],
                 "summary": {k: v for k, v in report["summary"].items() if k != "top_files"}}
     elif args.command == "host-evidence":
@@ -473,15 +493,23 @@ def main():
                                                               ("listening", args.listening)) if path}
         data = host_evidence.collect(inputs, host=args.host)
     elif args.command == "remediation-plan":
-        _write(args.out, remediation.plan_markdown(assess.load(args.assessment), args.lang))
+        plan_text = remediation.plan_markdown(assess.load(args.assessment), args.lang)
+        _write(args.out, plan_text)
         data = {"plan": str(args.out)}
+        if not args.no_pdf:
+            data["pdf"] = str(_write_pdf(args.out, pdf.from_markdown(plan_text)))
     elif args.command == "findings-report":
-        _write(args.out, html_reports.findings_report(assess.load(args.assessment), args.lang))
+        loaded = assess.load(args.assessment)
+        _write(args.out, html_reports.findings_report(loaded, args.lang))
         data = {"report": str(args.out)}
+        if not args.no_pdf:
+            data["pdf"] = str(_write_pdf(args.out, pdf_reports.findings_pdf(loaded, args.lang)))
     elif args.command == "fixes-report":
         manual = manual_findings.load(read_bounded(args.manual)) if args.manual else None
         comparison = assess.compare(assess.load(args.before), assess.load(args.after), manual=manual)
         _write(args.out, html_reports.fixes_report(comparison, args.lang))
+        if not args.no_pdf:
+            _write_pdf(args.out, pdf_reports.fixes_pdf(comparison, args.lang))
         if args.json:
             _write(args.json, json.dumps(comparison, indent=2, ensure_ascii=False))
         data = {"report": str(args.out), "fix_rate": comparison["fix_rate"], "verification": comparison["verification"],
@@ -554,6 +582,16 @@ def main():
         old, new = [audit((catalog.ROOT/"examples"/stage/"pod.json").read_bytes()) for stage in ("before","after")]
         data = {"resource": old["resource"], "changes": [r for r in compare(old,new) if r["outcome"]!="unchanged"]}
     print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _write_pdf(path, payload):
+    """Write PDF bytes next to `path` (same name, .pdf); returns the PDF path."""
+    target = Path(path).with_suffix(".pdf")
+    if target.is_symlink() or target.is_dir():
+        raise ValueError(f"Refusing to write report to {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(payload)
+    return target
 
 
 def _write(path, text):
