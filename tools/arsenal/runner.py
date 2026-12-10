@@ -44,7 +44,9 @@ DENY_FLAGS = re.compile(
     r"-T5|--script\s*=\s*\S*(dos|flood|brute)|--max-rate\s+[0-9]{5,}|-b\b)",
     re.I,
 )
-REDACT = re.compile(r"(authorization|cookie|x-api-key|token|password)\s*[:=]\s*\S+", re.I)
+# `Authorization: Bearer <token>` and any other header value: redact to the end of the line, not just its
+# first word.
+REDACT = re.compile(r"(authorization|cookie|x-api-key|token|password)\s*[:=]\s*[^\n]+", re.I)
 
 
 def sha256(text: str) -> str:
@@ -89,7 +91,10 @@ class Scope:
         host = value
         if "://" in host:
             host = urllib.parse.urlsplit(host).hostname or ""
-        host = host.split(":", 1)[0].strip("[]")
+        if host.startswith("[") and "]" in host:
+            host = host[1:host.index("]")]  # a bracketed IPv6 literal
+        elif host.count(":") == 1:
+            host = host.split(":", 1)[0]  # host:port; a bare IPv6 address has more colons and is left whole
         try:
             address = ipaddress.ip_address(host)
             return any(address in net for net in self.networks)
