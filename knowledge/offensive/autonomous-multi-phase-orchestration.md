@@ -29,7 +29,7 @@ The engagement should not depend on the operator remembering the next tool. The 
 ## The loop
 
 1. **Plan** — read the installed-tool map (`tools/arsenal/kali_map.py`) and emit only the steps whose tool exists. A missing tool is a gap in the report, not a crash.
-2. **Gate** — every step passes the runner (`tools/arsenal/runner.py`): scope check, tool allowlist, flag denylist, budget, kill file, timeout.
+2. **Gate** — every step passes the runner (`tools/arsenal/runner.py`): scope check, tool allowlist, per-tool argument allowlist for intrusive tools, flag denylist, budget, kill file, timeout.
 3. **Run** — capture stdout/stderr, hash the output, append to the append-only audit log.
 4. **Normalize** — turn tool output into ledger rows with asset, observation, hypothesis.
 5. **Verify** — a `pending` row is only closed by an oracle (`offensive-oracle-execution-toolkit`), never by the tool's own claim.
