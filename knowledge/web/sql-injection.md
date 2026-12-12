@@ -13,7 +13,7 @@ owasp_ids: ["A05:2025"]
 asvs_chapters: ["V1"]
 attack_ids: ["T1190"]
 related_ids: ["apis-tenant-isolation"]
-sha256: "9c6f2b423db6f81b2c46eef393e7ff52a63c0d2aacf11d755fcf82575d59f74d"
+sha256: "2d26324729a6e47e620707e82a5559ebd35ff2560f08af245becdb08a3e731e4"
 ---
 # SQL injection and parameter binding
 
@@ -24,6 +24,34 @@ SQL injection is a failure to keep statement structure separate from data. Enume
 ## Defensive pattern
 
 Use driver-bound values and a closed mapping for identifiers or sort directions that cannot be bound. Keep tenant predicates and database roles explicit. For Python's SQLite driver, `db.execute("SELECT name FROM users WHERE tenant_id = ? AND id = ?", (tenant_id, user_id))` binds the values separately. Other drivers use different placeholder conventions.
+
+## Vulnerable and fixed examples
+
+Python, with the statement built from the value and then bound:
+
+```python
+# Vulnerable: the value is pasted into the statement
+user_id = request.args["id"]
+row = db.execute("SELECT name FROM users WHERE id = " + user_id).fetchone()
+```
+
+```python
+# Fixed: the driver sends the value apart from the statement
+user_id = request.args["id"]
+row = db.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+```
+
+JavaScript, with node-postgres:
+
+```js
+// Vulnerable: the value is interpolated into the statement
+const row = await pool.query(`SELECT name FROM users WHERE id = '${req.query.id}'`);
+```
+
+```js
+// Fixed: the value travels as a parameter
+const row = await pool.query("SELECT name FROM users WHERE id = $1", [req.query.id]);
+```
 
 ## Verification
 

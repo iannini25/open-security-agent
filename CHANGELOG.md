@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The SQL injection knowledge note (`web-sql-injection`) now shows a vulnerable and a fixed example in Python and in JavaScript: a statement built from a request value, then the same statement with the value bound by the driver (`?` with a tuple in Python's SQLite driver, `$1` with an array in node-postgres). Both are synthetic and under 15 lines, as the issue asked.
+
 ## 0.17.0 (2026-12-09)
 
 Changes driven by the third production pilot, where 236 of 237 first-pass candidates were not actionable,
