@@ -13,7 +13,7 @@ owasp_ids: ["A01:2025"]
 asvs_chapters: ["V1"]
 attack_ids: ["T1190"]
 related_ids: ["networking-dns-segmentation"]
-sha256: "16669bc6bffbbc8949737c1e65c264ae0d5f5662f4fa34af3f974f758234bab1"
+sha256: "c19776a4b7dd81de77c15a9534ccdfbbee3731b64397f2df107dcc0aa1e75e6c"
 ---
 # Server-side request forgery (SSRF) and outbound policy
 
@@ -24,6 +24,39 @@ Server-side request forgery (SSRF) arises when a caller influences a destination
 ## Defensive pattern
 
 Prefer a server-side destination registry keyed by a tenant-authorized identifier. When arbitrary external URLs are necessary, centralize allowlist, scheme, redirect, resolution, and address checks in an outbound service. Enforce egress independently of the URL parser. Preserve the same destination decision through connection establishment and every redirect.
+
+## Vulnerable and fixed examples
+
+Python, with any destination the caller names fetched and then checked before the request:
+
+```python
+# Vulnerable: the caller chooses the destination, private networks included
+return requests.get(request.args["url"], timeout=5).text
+```
+
+```python
+# Fixed: the name is resolved and the address must be public
+host = urlsplit(request.args["url"]).hostname
+address = ipaddress.ip_address(socket.getaddrinfo(host, 443)[0][4][0])
+if not address.is_global:
+    raise ValueError("destination refused")
+return requests.get(request.args["url"], timeout=5).text
+```
+
+JavaScript, with an allowlist over the resolved address:
+
+```js
+// Vulnerable: the caller picks the destination
+const body = await (await fetch(req.query.url)).text();
+```
+
+```js
+// Fixed: an allowlisted host that resolves to a public address
+const { hostname } = new URL(req.query.url);
+if (!ALLOWED.has(hostname)) throw new Error("destination refused");
+const { address } = await dns.promises.lookup(hostname);
+if (isPrivate(address)) throw new Error("destination refused");
+```
 
 ## Verification
 

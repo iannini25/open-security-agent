@@ -13,7 +13,7 @@ owasp_ids: ["A05:2025"]
 asvs_chapters: ["V1", "V3"]
 attack_ids: ["T1189"]
 related_ids: ["web-sessions-and-origins"]
-sha256: "c74bff35abcf50b5250e9d2d88b79fb121d77a3016c9dadea3a6a740e8151fdc"
+sha256: "fa4aec318ac1d9d23ebe1cddc3f1132ad232a00d891700e5e9c800aa35309424"
 ---
 # Cross-site scripting (XSS) and safe rendering
 
@@ -24,6 +24,33 @@ Cross-site scripting (XSS) can occur when application data reaches a browser con
 ## Defensive pattern
 
 Render plain text using `element.textContent = label` or framework auto-escaping. Use context-specific handling for URLs and attributes. Allow rich HTML only through a maintained sanitizer configured for the application's allowed elements and attributes. Use CSP as an additional control and verify its effective headers.
+
+## Vulnerable and fixed examples
+
+Python, with the value put into the page as markup and then escaped:
+
+```python
+# Vulnerable: the value is pasted into the page as HTML
+return f"<p>Hello {request.args['name']}</p>"
+```
+
+```python
+# Fixed: the template escapes it for this context
+return render_template_string("<p>Hello {{ name }}</p>", name=request.args["name"])
+```
+
+JavaScript, with the value written as text instead of parsed as markup:
+
+```js
+// Vulnerable: the value is parsed as markup and can carry a script
+label.innerHTML = req.query.label;
+```
+
+```js
+// Fixed: it stays text, and a URL goes through its own check
+label.textContent = req.query.label;
+link.setAttribute("href", /^https?:/i.test(req.query.url) ? req.query.url : "#");
+```
 
 ## Verification
 

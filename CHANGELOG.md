@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The XSS (`web-xss`) and SSRF (`web-ssrf`) knowledge notes now show a vulnerable and a fixed example in Python and in JavaScript: unescaped output then contextual escaping or `textContent`, and a caller-chosen URL then an allowlisted host whose resolved address must be public. Both are synthetic and under 15 lines, as the issue asked.
+
 ## 0.17.0 (2026-12-09)
 
 Changes driven by the third production pilot, where 236 of 237 first-pass candidates were not actionable,
