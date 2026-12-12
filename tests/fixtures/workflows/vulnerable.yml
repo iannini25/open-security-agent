@@ -1,0 +1,15 @@
+name: greet
+on:
+  issues:
+    types: [opened]
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Say hello to the issue
+        run: |
+          echo "Thanks for opening ${{ github.event.issue.title }}"
+          gh issue comment ${{ github.event.issue.number }} --body "we will look"
+      - name: Work on the branch
+        run: ./scripts/build.sh ${{ github.event.pull_request.head.ref }}
