@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import scope_walk
-from . import (__version__, agent_config, compose, edge_config, manual_findings, crypto_inventory, discover, dockerfile, finding, host_evidence, manifests,
-               route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
+from . import (__version__, agent_config, compose, edge_config, manual_findings, crypto_inventory, discover, dockerfile, finding, github_workflow,
+               host_evidence, manifests, route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
 
 SCHEMA = "open-security-agent/assessment@1"
@@ -170,6 +170,16 @@ def _dockerfiles(collector, report):
             detail={"rule": f["rule"], "guidance": f["guidance"]})
 
 
+def _workflows(collector, report):
+    for f in report["findings"]:
+        collector.add(
+            "github-workflow", f"github-workflow-{f['rule']}", f["severity"],
+            (collector.p(f["path"]), f["pointer"], f["observed"]), cwe=f["cwe"], path=collector.p(f["path"]),
+            line=f["line"], title_detail=f"{f['context']}: {f['observed']}",
+            detail={"rule": f["rule"], "pointer": f["pointer"], "context": f["context"],
+                    "guidance": f["guidance"]})
+
+
 def _as_of_date(value):
     """The exceptions/EOL reference date as YYYY-MM-DD, or None for today."""
     if not value:
@@ -251,11 +261,12 @@ LIMITS = {
     "max_manifest_files": manifests.MAX_FILES,
     "max_skill_file_kb": skill_audit.MAX_BYTES // 1024,
     "max_dockerfiles": dockerfile.MAX_FILES,
+    "max_workflow_files": github_workflow.MAX_FILES,
 }
 
 
 APP_ANALYZERS = frozenset({"route-audit", "taint-slice", "crypto-inventory", "review-manifests", "sigma-check",
-                           "dockerfile", "compose", "edge-config"})
+                           "dockerfile", "compose", "edge-config", "github-workflow"})
 
 
 def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None, prefix="",
@@ -322,6 +333,10 @@ def _assess(scope, *, name, revision, scanner_exports, exceptions, as_of, prefix
         docker = dockerfile.audit_directory(root, max_files=caps["max_dockerfiles"], as_of=_as_of_date(as_of))
         record("dockerfile", docker)
         _dockerfiles(collector, docker)
+        workflows = github_workflow.audit_directory(root, max_files=caps["max_workflow_files"])
+        if workflows["files_scanned"] or workflows["files_skipped"]:
+            record("github-workflow", workflows)
+            _workflows(collector, workflows)
         stack = compose.audit_directory(root)
         if stack["files_scanned"] or stack["files_skipped"]:
             record("compose", stack)

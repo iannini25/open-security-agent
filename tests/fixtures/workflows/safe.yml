@@ -1,0 +1,19 @@
+name: greet
+on:
+  issues:
+    types: [opened]
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hello to the issue
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          echo "Thanks for opening $TITLE"
+          echo "run by ${{ github.actor }} in ${{ github.repository }}"
+      - name: Interpolate a value nobody can write
+        run: echo "${{ github.ref_name }} on ${{ matrix.os }}"
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]

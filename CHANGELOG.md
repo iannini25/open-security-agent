@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `github-workflow` reads `.github/workflows/*.yml`: a `run:` step whose script interpolates a value a stranger can write (`${{ github.event.issue.title }}`, a pull request's `head.ref`, a comment body, a commit message, `github.head_ref`, a wiki page name) is reported as expression injection (CWE-78, high) with the `jobs.<job>.steps[<n>].run` pointer and the line. The `env:` form read as `"$VAR"` is not reported, and a workflow the YAML reader cannot parse is counted as skipped instead of guessed at.
+
 ## 0.17.0 (2026-12-09)
 
 Changes driven by the third production pilot, where 236 of 237 first-pass candidates were not actionable,
