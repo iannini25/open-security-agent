@@ -38,6 +38,89 @@ python3 -m venv .venv
 
 In a client's MCP settings, add a **stdio** server named `open_security_agent`. Choose the absolute path to `.venv/bin/python` for the executable and the absolute path to `integrations/mcp_server.py` as its single argument. On Windows use `.venv\Scripts\python.exe`. The server locates the index relative to its own file. It publishes `open-security-agent://notes/<id>` resources, `find_notes` and `list_domains`. Some clients show tools but omit resource browsing in the UI. The same list is available through the CLI. Use `retrieve_context` for a cited answer context and `telemetry_summary` for Wazuh and Suricata exports. The server also supports `assessment_plan` for a declared inventory, `verify_assessment` for its evidence references, and `retest_manifests` for built-in static policy checks over two supplied JSON manifests.
 
+### Copy-paste client configurations
+
+Replace `/abs/path/to/open-security-agent` with the absolute path to your local checkout. No environment variables are required: the server locates the catalog relative to its own file and reads no `os.environ` settings.
+
+If you installed the package with the MCP extra (`pip install -e ".[mcp]"` or `pip install "open-security-agent[mcp]"`), `pyproject.toml` also provides the `open-security-agent-mcp` console script (`open_security_agent.mcp_server:main`), so you can set `"command"` to the absolute path of `.venv/bin/open-security-agent-mcp` and `"args"` to `[]`.
+
+#### Claude Desktop
+
+Add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows: `%APPDATA%\Claude\claude_desktop_config.json`, Linux: `~/.config/Claude/claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "open_security_agent": {
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
+#### Cursor
+
+Add this to `.cursor/mcp.json` (project-level) or `~/.cursor/mcp.json` (global):
+
+```json
+{
+  "mcpServers": {
+    "open_security_agent": {
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
+#### VS Code
+
+Add this to `.vscode/mcp.json` in your workspace (or your user MCP settings):
+
+```json
+{
+  "servers": {
+    "open_security_agent": {
+      "type": "stdio",
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
+#### Windows paths
+
+In JSON files on Windows, escape backslashes and point to `.venv\Scripts\python.exe`:
+
+```json
+{
+  "command": "C:\\path\\to\\open-security-agent\\.venv\\Scripts\\python.exe",
+  "args": ["C:\\path\\to\\open-security-agent\\integrations\\mcp_server.py"]
+}
+```
+
+### Verify the MCP server starts and lists tools
+
+1. Check that the MCP module imports cleanly from the virtual environment:
+
+   ```bash
+   .venv/bin/python -c "import open_security_agent.mcp_server as s; print(s.app.name)"
+   ```
+
+   This prints `open-security-agent-knowledge`.
+
+2. To inspect the stdio server and list its tools outside an IDE, run the MCP Inspector:
+
+   ```bash
+   npx @modelcontextprotocol/inspector /abs/path/to/open-security-agent/.venv/bin/python /abs/path/to/open-security-agent/integrations/mcp_server.py
+   ```
+
+   Click **Connect**, open the **Tools** tab, and select **List Tools** to confirm the 33 tools (`find_notes`, `list_domains`, `retrieve_context`, and the evidence tools) are registered.
+
+3. After saving the JSON config, restart or reload Claude Desktop, Cursor, or VS Code and call `list_domains` or `find_notes` to confirm the client can reach the server.
+
 ## Harness web profile on Kali
 
 With the venv prepared, run these commands from the checkout. The patch contains absolute paths. Regenerate it if you move the checkout. Use a compatible Node version (24.9+ for the tested release).
