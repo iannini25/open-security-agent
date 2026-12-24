@@ -39,7 +39,7 @@ To include results from scanners you already run, pass their exports: `--scanner
 | `taint-slice` | Request data, route parameters and AI-tool arguments that reach SQL, NoSQL, shell commands, `eval`, unsafe deserialization, outbound HTTP, file paths or templates, across functions (Python) and within files (JavaScript/TypeScript). Data sinks are judged by the [library the project uses](#data-libraries). |
 | `crypto-inventory` | Private keys in the repository, disabled TLS checks, unsafe JWT settings, weak keys and algorithms, and cryptography that needs a post-quantum migration. |
 | `review-manifests` | Kubernetes workloads and cluster objects (privileged containers, root users, wildcard RBAC, exposed Secrets). |
-| `dockerfile` | The final stage of each Dockerfile: root user, remote `ADD`, unpinned base image, piped installers, end-of-life runtimes. |
+| `dockerfile` | The final stage of each Dockerfile: root user, remote `ADD`, unpinned base image, piped installers, `sudo` called in `RUN` (`sudo-in-run`, medium, CWE-250: it can raise a process to root), end-of-life runtimes. |
 | `compose` | Docker Compose services: privileged mode, the Docker socket, host networking, written credentials, published database ports. Secret and port findings carry the file's [context](#local-development-files). |
 | `edge-config` | nginx: spoofable real-IP headers, legacy TLS, missing post-quantum group, HSTS and directory listing. |
 | `skill-audit` | AI-agent skills, rules and MCP configuration only (`.claude`, `.cursor`, `skills/`, `AGENTS.md`, `mcp.json`, …): download-and-run steps, hidden instructions, unpinned launchers. |
