@@ -301,6 +301,11 @@ CATALOG = {
          "Download the script, verify its checksum and run the reviewed file."),
         ("Script baixado direto no shell", "O build executa o que a URL devolver, sem conferir o conteúdo.",
          "Baixe o script, confira o checksum e execute o arquivo revisado.")),
+    "dockerfile-sudo-in-run": (
+        ("sudo used in the image build", "A RUN step calls sudo, so the final image carries a tool that can raise a process to root.",
+         "Run privileged steps as root before the final USER, and leave sudo out of the image."),
+        ("sudo usado no build da imagem", "Um passo RUN chama o sudo; a imagem final leva uma ferramenta que pode elevar um processo a root.",
+         "Execute os passos privilegiados como root antes do USER final e deixe o sudo fora da imagem.")),
     "dockerfile-eol-runtime": (
         ("Runtime out of support", "The runtime in the final image is past its upstream end of life and gets no security fixes.",
          "Move the image to a supported release of the runtime and rebuild."),

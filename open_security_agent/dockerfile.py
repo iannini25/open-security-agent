@@ -36,6 +36,8 @@ RULES = {
                           "Pin the base image by digest (image@sha256:<64 hex>) so a rebuild uses the same bytes."),
     "curl-pipe-shell": ("high", "CWE-494",
                         "Download the script, verify its checksum, and run the reviewed file instead of piping it to a shell."),
+    "sudo-in-run": ("medium", "CWE-250",
+                    "Run privileged build steps as root before switching to a non-root USER, and leave sudo out of the image."),
     "eol-runtime": ("medium", "CWE-1104",
                     "The runtime in the final image is past its upstream end of life and no longer gets security fixes; "
                     "move to a supported release."),
@@ -95,6 +97,21 @@ REMOTE_URL = re.compile(r"^(?:https?|git\+https?)://", re.IGNORECASE)
 JSON_FIRST = re.compile(r'\[\s*"([^"]{1,512})"')
 SHELL_PIPE = re.compile(r"\b(?:curl|wget)\b[^|;&]{0,400}\|\s*(?:sudo\s+(?:-E\s+)?)?(?:\S*/)?(?:ba|z|da|k)?sh\b",
                         re.IGNORECASE)
+RUN_FLAGS = re.compile(r"(?:--\S+\s+)*")
+SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*+\)|`[^`]*`"
+DOUBLE_QUOTED = rf'"(?:\\.|{SUBSTITUTION}|[^"\\])*+"'
+SHELL_TOKEN = re.compile(rf"""
+    (?P<redirect>(?:\d+|&)?[<>]+[&|]?)
+  | (?P<operator>[;&|()`])
+  | (?P<word>(?:\\. | '[^']*' | {DOUBLE_QUOTED} | [^\s;&|()<>`'"\\])+)
+""", re.VERBOSE)
+# The escaped and single-quoted alternatives are there to be skipped.
+QUOTED_PART = re.compile(rf"\\.|'[^']*'|({DOUBLE_QUOTED})")
+QUOTED_SUBSTITUTION = re.compile(rf"\\.|({SUBSTITUTION})")
+SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+# Words after which the shell still expects a command name.
+COMMAND_PREFIXES = frozenset({"!", "{", "if", "then", "elif", "else", "while", "until", "do",
+                              "command", "env", "exec", "nohup", "time", "xargs"})
 ROOT_USERS = frozenset({"0", "root"})
 
 
@@ -179,6 +196,61 @@ def _unquoted(text):
     return "".join(out)
 
 
+def _quoted_substitutions(word):
+    """The commands a shell still runs inside the double quotes of a word."""
+    for quoted in QUOTED_PART.findall(word):
+        for found in QUOTED_SUBSTITUTION.findall(quoted):
+            if found:
+                yield found.removeprefix("$")[1:-1]
+
+
+def _runs_sudo(argument):
+    """Whether a RUN argument calls sudo, in shell or JSON form."""
+    text = argument[RUN_FLAGS.match(argument).end():]
+    if text.startswith("["):
+        try:
+            values = json.loads(text)
+        except (ValueError, RecursionError):
+            values = None  # Not JSON, so Docker runs it in a shell: `[ -f x ] && sudo y`.
+        if values and all(isinstance(value, str) for value in values):
+            return values[0].rsplit("/", 1)[-1] == "sudo"
+    return _shell_runs_sudo(text)
+
+
+def _shell_runs_sudo(text):
+    """Whether a shell command line calls sudo.
+
+    Only a word in command position counts: `apt-get install sudo` is not a call.
+    """
+    expects_command = True
+    redirect_target = False
+    # After a substitution closes, `install $(cat list) sudo` is still listing arguments.
+    outer = []
+    for token in SHELL_TOKEN.finditer(text):
+        value = token.group()
+        if token.lastgroup == "redirect":
+            redirect_target = True
+        elif token.lastgroup == "operator":
+            redirect_target = False
+            if value == ")" or (value == "`" and outer and outer[-1][0] == "`"):
+                expects_command = outer.pop()[1] if outer else True
+            else:
+                if value in "(`":
+                    outer.append((value, expects_command))
+                expects_command = True
+        elif value.startswith("#"):
+            return False
+        elif any(_shell_runs_sudo(command) for command in _quoted_substitutions(value)):
+            return True
+        elif redirect_target:
+            redirect_target = False
+        elif expects_command and value not in COMMAND_PREFIXES and not SHELL_ASSIGNMENT.match(value):
+            if value.strip("'\"").rsplit("/", 1)[-1] == "sudo":
+                return True
+            expects_command = False
+    return False
+
+
 def _finding(rule, path, line, observed):
     severity, cwe, guidance = RULES[rule]
     return {"rule": rule, "severity": severity, "cwe": cwe, "path": path, "line": line,
@@ -244,6 +316,9 @@ def analyze(raw, path=None, *, image_digests=False, as_of=None):
                 match = SHELL_PIPE.search(_unquoted(argument))
                 if match:
                     findings.append(_finding("curl-pipe-shell", path, line, argument[match.start():match.end()]))
+                if _runs_sudo(argument):
+                    # The arguments can hold a password, so they stay out of the report.
+                    findings.append(_finding("sudo-in-run", path, line, "sudo"))
     if len(findings) > MAX_FINDINGS:
         raise ValueError("Too many findings for one Dockerfile")
     findings.sort(key=lambda row: (row["line"], row["rule"]))
