@@ -98,11 +98,16 @@ JSON_FIRST = re.compile(r'\[\s*"([^"]{1,512})"')
 SHELL_PIPE = re.compile(r"\b(?:curl|wget)\b[^|;&]{0,400}\|\s*(?:sudo\s+(?:-E\s+)?)?(?:\S*/)?(?:ba|z|da|k)?sh\b",
                         re.IGNORECASE)
 RUN_FLAGS = re.compile(r"(?:--\S+\s+)*")
-SHELL_TOKEN = re.compile(r"""
+SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*+\)|`[^`]*`"
+DOUBLE_QUOTED = rf'"(?:\\.|{SUBSTITUTION}|[^"\\])*+"'
+SHELL_TOKEN = re.compile(rf"""
     (?P<redirect>(?:\d+|&)?[<>]+[&|]?)
   | (?P<operator>[;&|()`])
-  | (?P<word>(?:\\. | '[^']*' | "(?:\\.|[^"\\])*" | [^\s;&|()<>`'"\\])+)
+  | (?P<word>(?:\\. | '[^']*' | {DOUBLE_QUOTED} | [^\s;&|()<>`'"\\])+)
 """, re.VERBOSE)
+# The escaped and single-quoted alternatives are there to be skipped.
+QUOTED_PART = re.compile(rf"\\.|'[^']*'|({DOUBLE_QUOTED})")
+QUOTED_SUBSTITUTION = re.compile(rf"\\.|({SUBSTITUTION})")
 SHELL_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 # Words after which the shell still expects a command name.
 COMMAND_PREFIXES = frozenset({"!", "{", "if", "then", "elif", "else", "while", "until", "do",
@@ -191,11 +196,16 @@ def _unquoted(text):
     return "".join(out)
 
 
-def _runs_sudo(argument):
-    """Whether a RUN argument calls sudo.
+def _quoted_substitutions(word):
+    """The commands a shell still runs inside the double quotes of a word."""
+    for quoted in QUOTED_PART.findall(word):
+        for found in QUOTED_SUBSTITUTION.findall(quoted):
+            if found:
+                yield found.removeprefix("$")[1:-1]
 
-    Only a word in command position counts: `apt-get install sudo` is not a call.
-    """
+
+def _runs_sudo(argument):
+    """Whether a RUN argument calls sudo, in shell or JSON form."""
     text = argument[RUN_FLAGS.match(argument).end():]
     if text.startswith("["):
         try:
@@ -204,6 +214,14 @@ def _runs_sudo(argument):
             values = None  # Not JSON, so Docker runs it in a shell: `[ -f x ] && sudo y`.
         if values and all(isinstance(value, str) for value in values):
             return values[0].rsplit("/", 1)[-1] == "sudo"
+    return _shell_runs_sudo(text)
+
+
+def _shell_runs_sudo(text):
+    """Whether a shell command line calls sudo.
+
+    Only a word in command position counts: `apt-get install sudo` is not a call.
+    """
     expects_command = True
     redirect_target = False
     # After a substitution closes, `install $(cat list) sudo` is still listing arguments.
@@ -222,6 +240,8 @@ def _runs_sudo(argument):
                 expects_command = True
         elif value.startswith("#"):
             return False
+        elif any(_shell_runs_sudo(command) for command in _quoted_substitutions(value)):
+            return True
         elif redirect_target:
             redirect_target = False
         elif expects_command and value not in COMMAND_PREFIXES and not SHELL_ASSIGNMENT.match(value):
