@@ -4,6 +4,8 @@ Checks, per service:
   - privileged-container: `privileged: true`;
   - docker-socket-mount: `/var/run/docker.sock` mounted (control of the host's Docker daemon);
   - host-network: `network_mode: host`;
+  - host-pid-ipc: `pid: host` or `ipc: host` (shares the host PID/IPC namespace);
+  - dangerous-cap-add: `cap_add` lists SYS_ADMIN, SYS_PTRACE, SYS_MODULE or NET_ADMIN;
   - no-new-privileges-missing: no `security_opt: [no-new-privileges:true]`;
   - capabilities-not-dropped: no `cap_drop: [ALL]`;
   - secret-in-command: a literal password, token or credential URL in `command`, `entrypoint` or
@@ -72,6 +74,10 @@ RULES = {
     "docker-socket-mount": ("high", "CWE-269",
                             "Do not mount the Docker socket; it grants root on the host. Use a socket proxy with an allowlist if needed."),
     "host-network": ("medium", "CWE-668", "Use a bridge network and publish only the ports the service needs."),
+    "host-pid-ipc": ("high", "CWE-250",
+                     "Do not set `pid: host` or `ipc: host`; run the service in its own PID and IPC namespaces."),
+    "dangerous-cap-add": ("high", "CWE-250",
+                          "Remove SYS_ADMIN, SYS_PTRACE, SYS_MODULE and NET_ADMIN from `cap_add`; grant only the capabilities the service needs."),
     "no-new-privileges-missing": ("low", "CWE-250", "Add `security_opt: [\"no-new-privileges:true\"]`."),
     "capabilities-not-dropped": ("low", "CWE-250", "Add `cap_drop: [ALL]` and `cap_add` back only what is required."),
     "secret-in-command": ("medium", "CWE-214",
@@ -194,6 +200,16 @@ def analyze_document(doc, path, text):
             findings.append(_finding("privileged-container", path, at("privileged"), name, "privileged: true"))
         if str(svc.get("network_mode", "")).lower() == "host":
             findings.append(_finding("host-network", path, at("network_mode"), name, "network_mode: host"))
+        for ns_key in ("pid", "ipc"):
+            if str(svc.get(ns_key, "")).lower() == "host":
+                findings.append(_finding("host-pid-ipc", path, at(ns_key), name, ns_key + ": host"))
+        added_caps = svc.get("cap_add")
+        if isinstance(added_caps, list):
+            dangerous = sorted({c.strip().upper() for c in added_caps if isinstance(c, str)}
+                               & {"SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_ADMIN"})
+            if dangerous:
+                findings.append(_finding("dangerous-cap-add", path, at("cap_add"), name,
+                                         "cap_add: " + ", ".join(dangerous)))
         security_opt = _flatten(svc.get("security_opt")).replace(" ", "")
         if "no-new-privileges" not in security_opt or "no-new-privileges:false" in security_opt:
             findings.append(_finding("no-new-privileges-missing", path, anchor, name, "security_opt without no-new-privileges"))
