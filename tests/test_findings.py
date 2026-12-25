@@ -1,10 +1,11 @@
+import hashlib
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 
-from open_security_agent import finding
+from open_security_agent import assess, finding
 from open_security_agent.inputs import read_scoped
 from open_security_agent.replay import demo
 
@@ -13,7 +14,7 @@ EXPORTS = Path(__file__).resolve().parents[1] / "examples/scanner-exports"
 
 class FindingTest(unittest.TestCase):
     def test_supported_exports_and_sarif(self):
-        expected = {"checkov": 2, "gitleaks": 1, "osv": 1}
+        expected = {"checkov": 2, "gitleaks": 1, "osv": 1, "pip-audit": 2}
         for tool, count in expected.items():
             with self.subTest(tool=tool):
                 raw = (EXPORTS / f"{tool}.json").read_bytes()
@@ -65,3 +66,133 @@ class FindingTest(unittest.TestCase):
             for name in ("../private", "/etc/passwd", "linked.json", "linked-dir/normal.json", "pipe"):
                 with self.subTest(name=name), self.assertRaises((ValueError, OSError)):
                     read_scoped(root, name)
+
+
+class PipAuditTest(unittest.TestCase):
+    """pip-audit JSON exports: package advisories with no source location."""
+
+    def scan(self, doc):
+        return finding.scan("pip-audit", json.dumps(doc).encode())
+
+    def test_fixture_normalization_verify_and_sarif(self):
+        raw = (EXPORTS / "pip-audit.json").read_bytes()
+        report = finding.scan("pip-audit", raw)
+        self.assertEqual(report["schema"], "open-security-agent/findings@1")
+        self.assertEqual(report["tool"], "pip-audit")
+        self.assertEqual(len(report["findings"]), 2)
+        rows = {f["rule"]: f for f in report["findings"]}
+        self.assertEqual(set(rows), {"PYSEC-EXAMPLE-001", "PYSEC-EXAMPLE-002"})
+        first = rows["PYSEC-EXAMPLE-001"]
+        self.assertEqual(first["component"], "PyPI:demo-package")
+        self.assertIsNone(first["path"])
+        self.assertIsNone(first["line"])
+        self.assertEqual(first["state"], "unresolved")
+        self.assertEqual([e["pointer"] for e in first["evidence"]], ["/dependencies/0/vulns/0"])
+        self.assertEqual(first["evidence"][0]["sha256"], report["input_sha256"])
+        self.assertEqual([e["pointer"] for e in rows["PYSEC-EXAMPLE-002"]["evidence"]],
+                         ["/dependencies/0/vulns/1"])
+        self.assertTrue(finding.verify(report, raw)["input_verified"])
+        self.assertFalse(finding.verify(report, raw + b" ")["input_verified"])
+        results = finding.sarif(report)["runs"][0]["results"]
+        self.assertEqual({r["ruleId"] for r in results}, {"PYSEC-EXAMPLE-001", "PYSEC-EXAMPLE-002"})
+        self.assertTrue(all("locations" not in r for r in results))
+        exported = json.dumps(report)
+        for marker in ("fixture-value-never-export", "CVE-EXAMPLE-0001", "1.0.0", "1.0.1", "2.3.4",
+                       "clean-package", "skipped-package"):
+            self.assertNotIn(marker, exported)
+
+    def test_identity_survives_reordering_and_groups_per_package(self):
+        doc = {"dependencies": [
+            {"name": "alpha", "version": "1.0", "vulns": [{"id": "VULN-A"}, {"id": "VULN-B"}]},
+            {"name": "beta", "version": "2.0", "vulns": [{"id": "VULN-A"}]},
+        ]}
+        first = self.scan(doc)
+        self.assertEqual(len(first["findings"]), 3)
+        ids = {(f["rule"], f["component"]): f["id"] for f in first["findings"]}
+        self.assertNotEqual(ids[("VULN-A", "PyPI:alpha")], ids[("VULN-A", "PyPI:beta")])
+        reordered = {"dependencies": [
+            {"name": "beta", "version": "2.0", "vulns": [{"id": "VULN-A"}]},
+            {"name": "alpha", "version": "1.0", "vulns": [{"id": "VULN-B"}, {"id": "VULN-A"}]},
+        ]}
+        self.assertEqual({f["id"] for f in self.scan(reordered)["findings"]},
+                         {f["id"] for f in first["findings"]})
+        # the version is not part of the identity: same advisory on the same package
+        reversioned = {"dependencies": [
+            {"name": "alpha", "version": "9.9.9", "vulns": [{"id": "VULN-A"}, {"id": "VULN-B"}]},
+            {"name": "beta", "version": "0.1", "vulns": [{"id": "VULN-A"}]},
+        ]}
+        self.assertEqual({f["id"] for f in self.scan(reversioned)["findings"]},
+                         {f["id"] for f in first["findings"]})
+        # repeated observations of one advisory on one package merge, keeping every pointer
+        duplicated = {"dependencies": [
+            {"name": "alpha", "version": "1.0", "vulns": [{"id": "VULN-A"}, {"id": "VULN-A"}]},
+            {"name": "alpha", "version": "1.0", "vulns": [{"id": "VULN-A"}]},
+        ]}
+        merged = self.scan(duplicated)
+        self.assertEqual(len(merged["findings"]), 1)
+        self.assertEqual(sorted(e["pointer"] for e in merged["findings"][0]["evidence"]),
+                         ["/dependencies/0/vulns/0", "/dependencies/0/vulns/1", "/dependencies/1/vulns/0"])
+
+    def test_empty_clean_and_skipped_dependencies(self):
+        self.assertEqual(self.scan({"dependencies": []})["findings"], [])
+        quiet = self.scan({"dependencies": [
+            {"name": "alpha", "version": "1.0", "vulns": []},
+            {"name": "beta", "skip_reason": "fixture-skip-reason-never-export"},
+        ]})
+        self.assertEqual(quiet["findings"], [])
+        self.assertNotIn("fixture-skip-reason-never-export", json.dumps(quiet))
+        # a PEP 440 version outside the scanner-identifier charset is accepted and never echoed
+        epoch = self.scan({"dependencies": [
+            {"name": "alpha", "version": "1!2.0a1+local.7", "vulns": [{"id": "VULN-A"}]},
+        ]})
+        self.assertEqual(len(epoch["findings"]), 1)
+        self.assertNotIn("1!2.0a1+local.7", json.dumps(epoch))
+
+    def test_malformed_input_is_rejected(self):
+        bad = [
+            b"[]",            # the report must be an object
+            b"{}",            # the dependencies list is required
+            b'{"dependencies": {}}',
+            b'{"dependencies": ["alpha"]}',
+            b'{"dependencies": [{"vulns": []}]}',
+            b'{"dependencies": [{"name": 7, "vulns": []}]}',
+            b'{"dependencies": [{"name": "bad name", "vulns": []}]}',
+            b'{"dependencies": [{"name": "' + b"a" * 201 + b'", "vulns": []}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0"}]}',   # missing vulns is not clean
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": null}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": {}}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": ["VULN-A"]}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": [{}]}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": [{"id": 7}]}]}',
+            b'{"dependencies": [{"name": "alpha", "version": "1.0", "vulns": [{"id": "bad id"}]}]}',
+            b'{"dependencies": [{"name": "alpha", "vulns": []}]}',   # missing version is not clean
+            b'{"dependencies": [{"name": "alpha", "version": "", "vulns": []}]}',  # empty version is not clean
+            b'{"dependencies": [{"name": "alpha", "version": 1.0, "vulns": []}]}',
+            b'{"dependencies": [{"name": "alpha", "version": null, "vulns": []}]}',
+            b'{"dependencies": [{"name": "alpha", "skip_reason": 7}]}',
+            b'{"dependencies": [{"name": "alpha", "skip_reason": "x", "vulns": []}]}',
+            b'{"dependencies": [{"name": "alpha", "skip_reason": "x", "version": "1.0"}]}',
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                finding.scan("pip-audit", raw)
+
+    def test_assess_registers_pip_audit_as_unrated(self):
+        self.assertIn("pip-audit", assess.SCANNERS)
+        raw = (EXPORTS / "pip-audit.json").read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "ok.py").write_text("x = 1\n", encoding="utf-8")
+            report = assess.assess(temp, name="demo", scanner_exports=[("pip-audit", raw)])
+            with self.assertRaises(ValueError):
+                assess.assess(temp, scanner_exports=[("unknown-scanner", raw)])
+        rows = [f for f in report["findings"] if f["analyzer"] == "scan:pip-audit"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["severity"], "unrated")
+            self.assertEqual(row["category"], "scanner-pip-audit")
+            self.assertEqual(row["detail"]["component"], "PyPI:demo-package")
+            self.assertIsNone(row["path"])
+        runs = [a for a in report["analyzers"] if a["analyzer"] == "scan:pip-audit"]
+        self.assertEqual(len(runs), 1)
+        self.assertTrue(runs[0]["complete"])
+        self.assertEqual(runs[0]["input_sha256"], hashlib.sha256(raw).hexdigest())

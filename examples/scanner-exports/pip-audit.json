@@ -1,0 +1,37 @@
+{
+  "dependencies": [
+    {
+      "name": "demo-package",
+      "version": "1.0.0",
+      "vulns": [
+        {
+          "id": "PYSEC-EXAMPLE-001",
+          "fix_versions": ["1.0.1"],
+          "aliases": ["CVE-EXAMPLE-0001"],
+          "description": "Synthetic advisory for parser tests only. fixture-value-never-export"
+        },
+        {
+          "id": "PYSEC-EXAMPLE-002",
+          "fix_versions": [],
+          "description": "Second synthetic advisory. fixture-value-never-export"
+        }
+      ]
+    },
+    {
+      "name": "clean-package",
+      "version": "2.3.4",
+      "vulns": []
+    },
+    {
+      "name": "skipped-package",
+      "skip_reason": "fixture-value-never-export"
+    }
+  ],
+  "fixes": [
+    {
+      "name": "demo-package",
+      "old_version": "1.0.0",
+      "new_version": "1.0.1"
+    }
+  ]
+}

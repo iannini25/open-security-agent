@@ -27,7 +27,7 @@ MISUSE_SEVERITY = {
     "private-key-material": "high", "tls-verification-disabled": "high", "jwt-none-algorithm": "high",
     "jwt-mixed-algorithms": "high", "weak-key-size": "medium", "weak-public-key": "medium",
 }
-SCANNERS = ("checkov", "gitleaks", "kubescape", "nuclei", "osv", "semgrep", "trivy")
+SCANNERS = ("checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "semgrep", "trivy")
 
 
 def _now():

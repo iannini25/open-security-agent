@@ -29,7 +29,7 @@ open-security-agent fixes-report --before reports/before/assessment.json --after
 
 `assess` writes `assessment.json` and `findings-report.html` into `--out` and prints a short summary. Re-render the HTML in another language with `open-security-agent findings-report reports/before/assessment.json --out findings-pt.html --lang pt`.
 
-To include results from scanners you already run, pass their exports: `--scanner trivy=trivy.json --scanner gitleaks=gitleaks.json`. Supported: Checkov, Gitleaks, Kubescape, Nuclei, OSV-Scanner, Semgrep and Trivy. Their findings appear with severity *Unrated*, because the import keeps the rule and location but not the scanner's own rating.
+To include results from scanners you already run, pass their exports: `--scanner trivy=trivy.json --scanner gitleaks=gitleaks.json`. Supported: Checkov, Gitleaks, Kubescape, Nuclei, OSV-Scanner, pip-audit, Semgrep and Trivy. Their findings appear with severity *Unrated*, because the import keeps the rule and location but not the scanner's own rating.
 
 ## What runs
 
