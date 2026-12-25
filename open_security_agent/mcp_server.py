@@ -50,7 +50,7 @@ def list_domains() -> list[dict]:
 
 
 @app.tool(structured_output=True)
-def scan(tool: Literal["checkov", "gitleaks", "kubescape", "nuclei", "osv", "trivy"], report_json: str,
+def scan(tool: Literal["checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "trivy"], report_json: str,
          output: Literal["json", "sarif"] = "json") -> dict[str, Any]:
     """Normalize a supplied local scanner export as data. Does not run a scanner."""
     report = finding.scan(tool, report_json.encode("utf-8"))

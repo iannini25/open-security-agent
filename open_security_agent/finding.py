@@ -8,7 +8,7 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_FINDINGS = 20_000
 TOKEN = re.compile(r"[A-Za-z0-9_.:@/+~-]{1,200}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOLS = {"checkov", "gitleaks", "kubescape", "nuclei", "osv", "semgrep", "trivy"}
+TOOLS = {"checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "semgrep", "trivy"}
 # Route groups, scoped packages and generated names are common in real repositories.
 PATH_PART = re.compile(r"[A-Za-z0-9_. ()\[\]@+,=~-]+")
 CHECKOV_SUMMARY = {"passed", "failed", "skipped", "parsing_errors", "resource_count", "checkov_version"}
@@ -145,6 +145,30 @@ def observations(tool, data):
                 cid = ctrl.get("controlID") or ctrl.get("id")
                 comp = rid if isinstance(rid, str) and TOKEN.fullmatch(rid) else ""
                 yield token(cid), *located(rid), None, comp, f"/results/{i}/controls/{j}"
+    elif tool == "pip-audit":
+        # `pip-audit -f json`: only the advisory id and package name are kept. The version and
+        # skip_reason types are checked but their text is never echoed; fix versions, aliases,
+        # descriptions, the fixes list and all other fields are ignored.
+        for i, raw_dep in enumerate(array_at(object_at(data).get("dependencies"))):
+            dep = object_at(raw_dep)
+            name = token(dep.get("name"))
+            if "skip_reason" in dep:
+                # A skipped dependency is left out on purpose; the reason type is checked but
+                # its text is never echoed.
+                if not isinstance(dep["skip_reason"], str) or "version" in dep or "vulns" in dep:
+                    raise ValueError("Malformed skipped dependency")
+                continue
+            # The public formatter always emits a version for a resolved dependency, so a
+            # missing, empty, or non-string version is malformed, never a valid clean entry.
+            # Any nonempty string is accepted without a regex (PEP 440 versions include
+            # epochs); the text is never echoed and is not part of the finding identity.
+            version = dep.get("version")
+            if not isinstance(version, str) or not version:
+                raise ValueError("Invalid dependency version")
+            for j, raw_vuln in enumerate(array_at(dep.get("vulns"))):
+                vuln = object_at(raw_vuln)
+                # The component matches the OSV-Scanner PyPI convention; there is no source location.
+                yield token(vuln.get("id")), None, None, None, f"PyPI:{name}", f"/dependencies/{i}/vulns/{j}"
     else:
         for i, raw in enumerate(array_at(object_at(data).get("results"))):
             result = object_at(raw)

@@ -46,6 +46,13 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             checked = await client.call_tool("verify", {"report_json": json.dumps(normalized),
                                                         "original_json": raw})
             self.assertTrue(getattr(checked, "structured_content", getattr(checked, "structuredContent", None))["input_verified"])
+            pip_raw = (ROOT / "examples/scanner-exports/pip-audit.json").read_text()
+            pip_imported = await client.call_tool("scan", {"tool": "pip-audit", "report_json": pip_raw})
+            self.assertFalse(getattr(pip_imported, "is_error", getattr(pip_imported, "isError", None)))
+            self.assertNotIn("fixture-value-never-export", str(pip_imported.content))
+            pip_normalized = getattr(pip_imported, "structured_content", getattr(pip_imported, "structuredContent", None))
+            self.assertEqual(len(pip_normalized["findings"]), 2)
+            self.assertEqual(pip_normalized["findings"][0]["component"], "PyPI:demo-package")
             manifests = {stage + "_json": (ROOT / "examples" / stage / "pod.json").read_text()
                          for stage in ("before", "after")}
             retest = await client.call_tool("retest_manifests", manifests)
