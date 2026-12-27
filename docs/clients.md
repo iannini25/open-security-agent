@@ -90,6 +90,51 @@ Add this to `.vscode/mcp.json` in your workspace (or your user MCP settings):
 }
 ```
 
+#### Windsurf Cascade
+
+Open **Open MCP config file** from Cascade's MCP menu and add this entry under the existing top-level `mcpServers` object. The active config file depends on the build; the current Cascade docs list `~/.config/devin/mcp_config.json` on macOS and Linux (or `$XDG_CONFIG_HOME/devin/mcp_config.json` when set) and `%AppData%/devin/mcp_config.json` on Windows. The editor's MCP discovery can use a separate file, so use the file opened by Cascade. See the [official Windsurf Cascade MCP guide](https://docs.devin.ai/windsurf/plugins/cascade/mcp).
+
+```json
+{
+  "mcpServers": {
+    "open_security_agent": {
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
+#### Cline
+
+In the Cline panel, open **MCP Servers** → **Configure** → **Configure MCP Servers**, then add this entry under the existing top-level `mcpServers` object. The CLI can also add local stdio servers with `cline mcp`. See the [official Cline MCP guide](https://docs.cline.bot/mcp/mcp-overview).
+
+```json
+{
+  "mcpServers": {
+    "open_security_agent": {
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
+#### Zed
+
+In Zed, open **Settings** → **AI** → **MCP Servers** and add a local server, or run `zed: open settings file`. Put this entry under the existing top-level `context_servers` object. See the [official Zed MCP guide](https://zed.dev/docs/ai/mcp).
+
+```json
+{
+  "context_servers": {
+    "open_security_agent": {
+      "command": "/abs/path/to/open-security-agent/.venv/bin/python",
+      "args": ["/abs/path/to/open-security-agent/integrations/mcp_server.py"]
+    }
+  }
+}
+```
+
 #### Windows paths
 
 In JSON files on Windows, escape backslashes and point to `.venv\Scripts\python.exe`:
