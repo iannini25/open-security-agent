@@ -42,12 +42,34 @@ To include results from scanners you already run, pass their exports: `--scanner
 | `dockerfile` | The final stage of each Dockerfile: root user, remote `ADD`, unpinned base image, piped installers, `sudo` called in `RUN` (`sudo-in-run`, medium, CWE-250: it can raise a process to root), end-of-life runtimes. |
 | `compose` | Docker Compose services: privileged mode, the Docker socket, host networking, written credentials, published database ports. Secret and port findings carry the file's [context](#local-development-files). |
 | `edge-config` | nginx: spoofable real-IP headers, legacy TLS, missing post-quantum group, HSTS and directory listing. |
+| `dependencies` | Locked package versions with a known vulnerability, when you pass an [OSV export](#known-vulnerable-dependencies). |
 | `skill-audit` | AI-agent skills, rules and MCP configuration only (`.claude`, `.cursor`, `skills/`, `AGENTS.md`, `mcp.json`, …): download-and-run steps, hidden instructions, unpinned launchers. |
 | `agent-config` | Agent hooks, permission rules and MCP server definitions parsed as data (Claude, Cursor, VS Code, Gemini, OpenCode, Codex). In a file it parses, its structural rules replace `skill-audit`'s line patterns, so one hook is not counted twice. Credentials are named by key, never by value. |
 | `sigma-check` | Sigma detection rules, when the repository has any. |
 | `discover` | The technology stack, shown in the report header. |
 
 Tests, documentation, translations, lockfiles, vendored and built files are skipped where they would only add noise.
+
+## Known vulnerable dependencies
+
+`assess` never fetches advisories. Download the export [OSV](https://google.github.io/osv.dev/data/) publishes for each ecosystem you use, then pass it with `--osv-db`:
+
+```bash
+curl -o osv-pypi.zip https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip
+curl -o osv-npm.zip https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+open-security-agent assess --scope ./my-app --out ./reports/before --osv-db osv-pypi.zip --osv-db osv-npm.zip
+```
+
+| Ecosystem (export name) | Files read |
+| --- | --- |
+| Python (`PyPI`) | `requirements*.txt` (exact `==` pins only), `poetry.lock`, `uv.lock` |
+| JavaScript (`npm`) | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` |
+| Go (`Go`) | `go.mod`, after `replace` |
+| Rust (`crates.io`) | `Cargo.lock` |
+
+Each finding is one vulnerability in one package: records that name each other as aliases (GHSA, PYSEC, GO) are merged. It keeps the advisory ID, its rating, the affected range and the fixed version. An advisory with no rating stays *Unrated*, and a release OSV lists as malicious is *Critical*.
+
+The analyzer is marked incomplete when it meets a lockfile it cannot read (`yarn.lock`, `composer.lock` and others), a lockfile over 8 MB, or packages from an ecosystem whose export was not passed. Entries with no exact registry version, such as `flask>=2`, are not checked; the command line prints how many there are and `assessment.json` counts them as `unresolved`. Git, URL and path packages in lockfiles are left out. A `go.mod` below Go 1.17 does not list indirect modules. Use the same export for the before and after runs.
 
 ## Reading the numbers
 

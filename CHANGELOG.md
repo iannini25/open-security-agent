@@ -4,6 +4,7 @@
 
 ### Added
 
+- `assess --osv-db <all.zip>` matches the exact versions in Python, npm, Go and Cargo lockfiles against the export OSV publishes, offline. Each candidate names the advisory, the affected range and the fixed version, so the remediation plan suggests the upgrade. A lockfile it cannot read, or an ecosystem with no export, marks the analyzer incomplete. Nothing changes without the flag.
 - `dockerfile` flags `sudo` called by a final-stage `RUN` instruction (`sudo-in-run`, medium, CWE-250), in shell or JSON form. Left in the image, it can raise a compromised process to root. Package names, paths, comments and quoted text that only mention `sudo` are not reported. Heredocs, quoted `sh -c` scripts and anything after a comment or blank line inside a continuation are not checked.
 
 ## 0.19.0 (2026-12-18)
