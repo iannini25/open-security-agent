@@ -321,6 +321,16 @@ CATALOG = {
          "Declare a HEALTHCHECK instruction in the final stage, or set HEALTHCHECK NONE if intentionally disabled."),
         ("Sem HEALTHCHECK no estágio final", "O estágio final da imagem não declara HEALTHCHECK, impedindo o runtime de verificar a saúde do processo.",
          "Declare uma instrução HEALTHCHECK no estágio final, ou defina HEALTHCHECK NONE se desativado intencionalmente.")),
+    "vulnerable-dependency": (
+        ("Dependency with a known vulnerability", "A lockfile records a version that a published advisory covers. The match does not show that the vulnerable code is reached.",
+         "Upgrade to the fixed version next to the package, regenerate the lockfile and run the tests."),
+        ("Dependência com vulnerabilidade conhecida", "Um lockfile registra uma versão coberta por um alerta publicado. Isso não prova que o código vulnerável é alcançado.",
+         "Atualize para a versão corrigida indicada ao lado do pacote, gere o lockfile de novo e rode os testes.")),
+    "malicious-package": (
+        ("Package reported as malicious", "A lockfile records a release that OSV lists as malicious.",
+         "Remove the release, treat machines that installed it as compromised and rotate the secrets they held."),
+        ("Pacote denunciado como malicioso", "Um lockfile registra uma versão que o OSV lista como maliciosa.",
+         "Remova a versão, trate as máquinas que a instalaram como comprometidas e troque os segredos que elas guardavam.")),
     "compose-privileged-container": (
         ("Privileged container", "privileged: true gives the container almost every power of the host.",
          "Remove privileged and add only the capabilities the service needs."),

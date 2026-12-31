@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import scope_walk
-from . import (__version__, agent_config, compose, edge_config, manual_findings, crypto_inventory, discover, dockerfile, finding, host_evidence,
+from . import (__version__, agent_config, compose, edge_config, manual_findings, crypto_inventory, dependencies, discover, dockerfile, finding, host_evidence,
                libraries, limits as file_limits, manifests, route_audit, risk_exceptions, sigma_check, skill_audit, taint_slice)
 from .inputs import is_link, read_bounded, read_scoped
 
@@ -43,7 +43,7 @@ def _file_manifest(root, prefix=""):
         dirnames[:] = sorted(d for d in dirnames if d not in crypto_inventory.SKIP_DIRS and not is_link(current_path / d))
         for name in sorted(filenames):
             path = current_path / name
-            if is_link(path) or path.suffix.lower() not in SOURCE_SUFFIXES:
+            if is_link(path) or (path.suffix.lower() not in SOURCE_SUFFIXES and not dependencies.reader(name)):
                 continue
             rel = finding.relative_location(path.relative_to(root).as_posix())
             if rel is None:
@@ -192,6 +192,23 @@ def _rule_findings(collector, analyzer, report, key, subject):
             line=f["line"], title_detail=subject(f), detail=detail)
 
 
+def _dependencies(collector, report):
+    for f in report["findings"]:
+        fixed = f" → {f['fixed']}" if f["fixed"] else ""
+        collector.add(
+            "dependencies", f["rule"], f["severity"],
+            (collector.p(f["path"]), f["ecosystem"], f["package"], f["advisory"]), cwe=f["cwe"],
+            path=collector.p(f["path"]), line=f["line"],
+            title_detail=f"{f['package']} {f['version']}{fixed} ({f['advisory']})",
+            detail={"rule": f["advisory"], "component": f"{f['ecosystem']}:{f['package']}", "version": f["version"],
+                    "affected": f["affected"], "fixed": f["fixed"], "guidance": f["guidance"]})
+
+
+def _dependency_run(report):
+    return {"analyzer": "dependencies", **{k: report[k] for k in (
+        "files_scanned", "packages_checked", "unresolved", "complete", "limits_reached")}}
+
+
 def _skills(collector, report, parsed=frozenset()):
     for f in report["findings"]:
         if f["path"] in parsed and f["signal"] in STRUCTURALLY_REVIEWED:
@@ -269,7 +286,7 @@ APP_ANALYZERS = frozenset({"route-audit", "taint-slice", "crypto-inventory", "re
 
 def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None, prefix="",
            limits=None, harness_only=False, host_reports=(), guards=(), include_ignored=False,
-           libraries_declared=(), local_development=(), evidence=None):
+           libraries_declared=(), local_development=(), evidence=None, osv_databases=()):
     """Run the static analyzers on `scope` and return one normalized assessment.
 
     `exceptions` is an `exceptions@1` document of accepted risks; matching findings stay listed but leave
@@ -282,20 +299,21 @@ def assess(scope, *, name=None, revision=None, scanner_exports=(), exceptions=No
     `include_ignored` analyzes them as well.
     `libraries_declared` names data libraries the owner states the project uses; `local_development` lists
     globs of Compose files that never deploy. Both add to `.osa.toml`. `evidence` is the library evidence of
-    a wider scope, when this scope is one part of it.
+    a wider scope, when this scope is one part of it. `osv_databases` lists OSV export zips to match the
+    lockfiles against; without one the `dependencies` analyzer does not run.
     """
     with scope_walk.respect_gitignore(not include_ignored):
         result = _assess(scope, name=name, revision=revision, scanner_exports=scanner_exports, exceptions=exceptions,
                          as_of=as_of, prefix=prefix, limits=limits, harness_only=harness_only,
                          host_reports=host_reports, guards=guards, libraries_declared=libraries_declared,
-                         local_development=local_development, evidence=evidence)
+                         local_development=local_development, evidence=evidence, osv_databases=osv_databases)
     if not include_ignored and not harness_only:
         result["local_only"] = scope_walk.local_only(scope, skip_dirs=crypto_inventory.SKIP_DIRS)
     return result
 
 
 def _assess(scope, *, name, revision, scanner_exports, exceptions, as_of, prefix, limits, harness_only,
-            host_reports, guards, libraries_declared, local_development, evidence):
+            host_reports, guards, libraries_declared, local_development, evidence, osv_databases):
     entries = risk_exceptions.load(exceptions, as_of=as_of) if exceptions is not None else None
     root = Path(scope)
     if is_link(root) or not root.is_dir():
@@ -367,6 +385,10 @@ def _assess(scope, *, name, revision, scanner_exports, exceptions, as_of, prefix
         sigma = dict(sigma, complete="limit-reached" not in sigma.get("files_skipped", {}))
         record("sigma-check", sigma, "rules_checked")
         _sigma(collector, sigma)
+    if osv_databases:
+        locked = dependencies.audit_directory(root, osv_databases)
+        analyzers.append(_dependency_run(locked))
+        _dependencies(collector, locked)
     for tool, raw in scanner_exports:
         if tool not in SCANNERS:
             raise ValueError(f"Unsupported scanner export: {tool}")
@@ -435,7 +457,7 @@ def split_parts(root, specs):
 
 def assess_split(scope, specs, *, name=None, revision=None, scanner_exports=(), exceptions=None, as_of=None,
                  limits=None, host_reports=(), guards=(), include_ignored=False, libraries_declared=(),
-                 local_development=()):
+                 local_development=(), osv_databases=()):
     """Assess each part of a monorepo on its own and merge the results into one assessment.
 
     Each part keeps the analyzer limits to itself, so one large app cannot make the whole run incomplete.
@@ -470,6 +492,11 @@ def assess_split(scope, specs, *, name=None, revision=None, scanner_exports=(), 
                 seen.add(f["id"])
                 findings.append(dict(f, part=part))
     collector = _Collector()
+    if osv_databases:  # one pass over the whole repository, so a large export is read once
+        with scope_walk.respect_gitignore(not include_ignored):
+            locked = dependencies.audit_directory(root, osv_databases)
+        analyzers.append(dict(_dependency_run(locked), part=ROOT_PART))
+        _dependencies(collector, locked)
     for tool, raw in scanner_exports:
         if tool not in SCANNERS:
             raise ValueError(f"Unsupported scanner export: {tool}")

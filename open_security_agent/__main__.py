@@ -218,6 +218,9 @@ def main():
     asm.add_argument("--revision", help="commit or release being assessed")
     asm.add_argument("--scanner", action="append", default=[], metavar="TOOL=FILE",
                      help=f"also import a scanner export ({', '.join(assess.SCANNERS)}); repeatable")
+    asm.add_argument("--osv-db", action="append", default=[], type=Path, metavar="ZIP",
+                     help="match lockfile versions against an OSV export (the all.zip OSV publishes per ecosystem); "
+                     "offline, repeatable")
     asm.add_argument("--lang", choices=("en", "pt"), default="en")
     asm.add_argument("--exceptions", type=Path, help="exceptions@1 file of accepted risks (owner, reason, expiry)")
     asm.add_argument("--as-of", help="date the exceptions are checked against (YYYY-MM-DD, default today)")
@@ -545,7 +548,7 @@ def main():
         common = dict(name=args.name, revision=args.revision, scanner_exports=exports, exceptions=accepted,
                       as_of=args.as_of, limits=caps, host_reports=hosts, guards=args.guards,
                       include_ignored=args.include_ignored, libraries_declared=args.libraries,
-                      local_development=args.local_dev)
+                      local_development=args.local_dev, osv_databases=args.osv_db)
         if args.split:
             if args.path_prefix:
                 parser.error("--split already records each part's path; drop --path-prefix")
@@ -567,6 +570,10 @@ def main():
             print("Incomplete assessment, limits reached: " + "; ".join(report["limits_reached"])
                   + ". Raise the limit that was reached (--max-source-files for `files>N`) or use --split; "
                   "fixes in the affected analyzers cannot be confirmed later.", file=sys.stderr)
+        unresolved = sum(a.get("unresolved", 0) for a in report["analyzers"])
+        if unresolved:
+            print(f"dependencies: {unresolved} entries have no exact registry version and were not checked against --osv-db.",
+                  file=sys.stderr)
         data = {"assessment": str(out / "assessment.json"), "report": str(out / "findings-report.html"),
                 "plan": str(out / "remediation-plan.md"),
                 **({"sarif": str(sarif_path)} if sarif_path is not None else {}),
