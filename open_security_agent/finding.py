@@ -8,7 +8,7 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_FINDINGS = 20_000
 TOKEN = re.compile(r"[A-Za-z0-9_.:@/+~-]{1,200}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOLS = {"checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "semgrep", "trivy"}
+TOOLS = {"checkov", "gitleaks", "kubescape", "npm-audit", "nuclei", "osv", "pip-audit", "semgrep", "trivy"}
 # Route groups, scoped packages and generated names are common in real repositories.
 PATH_PART = re.compile(r"[A-Za-z0-9_. ()\[\]@+,=~-]+")
 CHECKOV_SUMMARY = {"passed", "failed", "skipped", "parsing_errors", "resource_count", "checkov_version"}
@@ -145,6 +145,34 @@ def observations(tool, data):
                 cid = ctrl.get("controlID") or ctrl.get("id")
                 comp = rid if isinstance(rid, str) and TOKEN.fullmatch(rid) else ""
                 yield token(cid), *located(rid), None, comp, f"/results/{i}/controls/{j}"
+    elif tool == "npm-audit":
+        # `npm audit --json` (v2): only the advisory source id and package name are kept.
+        # Transitive string refs, titles, URLs, severity, CWEs, ranges, nodes, effects, and
+        # fixAvailable metadata are never imported or echoed.
+        report = object_at(data)
+        version = report.get("auditReportVersion", 2)
+        if type(version) is not int or version != 2:
+            raise ValueError("Unsupported npm audit report version")
+        vulns = object_at(report.get("vulnerabilities"))
+        for pkg_name, raw_entry in vulns.items():
+            name = token(pkg_name)
+            entry = object_at(raw_entry)
+            if "name" in entry and entry["name"] != name:
+                raise ValueError("Mismatched npm vulnerability package name")
+            ptr_name = name.replace("~", "~0").replace("/", "~1")
+            for j, raw_via in enumerate(array_at(entry.get("via"))):
+                if isinstance(raw_via, str):
+                    if not raw_via:
+                        raise ValueError("Invalid transitive npm dependency reference")
+                    continue
+                adv = object_at(raw_via)
+                raw_source = adv.get("source")
+                advisory = (
+                    token(str(raw_source))
+                    if type(raw_source) is int and raw_source >= 0
+                    else token(raw_source)
+                )
+                yield advisory, None, None, None, f"npm:{name}", f"/vulnerabilities/{ptr_name}/via/{j}"
     elif tool == "pip-audit":
         # `pip-audit -f json`: only the advisory id and package name are kept. The version and
         # skip_reason types are checked but their text is never echoed; fix versions, aliases,
@@ -241,7 +269,7 @@ def entries(report):
         for item in evidence:
             item = object_at(item)
             pointer = item.get("pointer")
-            if item.get("sha256") != digest or not isinstance(pointer, str) or not re.fullmatch(r"/[A-Za-z0-9_/-]{1,220}", pointer):
+            if item.get("sha256") != digest or not isinstance(pointer, str) or not re.fullmatch(r"/[A-Za-z0-9_@.~+/-]{1,220}", pointer):
                 raise ValueError("Invalid evidence reference")
         index[key] = row
     return index

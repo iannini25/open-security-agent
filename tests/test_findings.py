@@ -14,7 +14,7 @@ EXPORTS = Path(__file__).resolve().parents[1] / "examples/scanner-exports"
 
 class FindingTest(unittest.TestCase):
     def test_supported_exports_and_sarif(self):
-        expected = {"checkov": 2, "gitleaks": 1, "osv": 1, "pip-audit": 2}
+        expected = {"checkov": 2, "gitleaks": 1, "npm-audit": 2, "osv": 1, "pip-audit": 2}
         for tool, count in expected.items():
             with self.subTest(tool=tool):
                 raw = (EXPORTS / f"{tool}.json").read_bytes()
@@ -193,6 +193,134 @@ class PipAuditTest(unittest.TestCase):
             self.assertEqual(row["detail"]["component"], "PyPI:demo-package")
             self.assertIsNone(row["path"])
         runs = [a for a in report["analyzers"] if a["analyzer"] == "scan:pip-audit"]
+        self.assertEqual(len(runs), 1)
+        self.assertTrue(runs[0]["complete"])
+        self.assertEqual(runs[0]["input_sha256"], hashlib.sha256(raw).hexdigest())
+
+
+class NpmAuditTest(unittest.TestCase):
+    """npm audit --json (v2) exports: package advisories with RFC 6901 pointers."""
+
+    def scan(self, doc):
+        return finding.scan("npm-audit", json.dumps(doc).encode())
+
+    def test_fixture_normalization_scoped_pointer_verify_and_sarif(self):
+        raw = (EXPORTS / "npm-audit.json").read_bytes()
+        report = finding.scan("npm-audit", raw)
+        self.assertEqual(report["schema"], "open-security-agent/findings@1")
+        self.assertEqual(report["tool"], "npm-audit")
+        self.assertEqual(len(report["findings"]), 2)
+        rows = {f["rule"]: f for f in report["findings"]}
+        self.assertEqual(set(rows), {"1098765", "GHSA-0000-0000-0001"})
+        direct = rows["1098765"]
+        self.assertEqual(direct["component"], "npm:demo-pkg")
+        self.assertIsNone(direct["path"])
+        self.assertIsNone(direct["line"])
+        self.assertEqual(direct["state"], "unresolved")
+        self.assertEqual([e["pointer"] for e in direct["evidence"]], ["/vulnerabilities/demo-pkg/via/0"])
+        scoped = rows["GHSA-0000-0000-0001"]
+        self.assertEqual(scoped["component"], "npm:@scope/demo-lib")
+        self.assertEqual(
+            [e["pointer"] for e in scoped["evidence"]],
+            ["/vulnerabilities/@scope~1demo-lib/via/0"],
+        )
+        self.assertTrue(finding.verify(report, raw)["input_verified"])
+        self.assertFalse(finding.verify(report, raw + b" ")["input_verified"])
+        results = finding.sarif(report)["runs"][0]["results"]
+        self.assertEqual({r["ruleId"] for r in results}, {"1098765", "GHSA-0000-0000-0001"})
+        self.assertTrue(all("locations" not in r for r in results))
+        exported = json.dumps(report)
+        for marker in (
+            "fixture-value-never-export",
+            "example.invalid",
+            "CWE-000",
+            "transitive-helper",
+            "node_modules/",
+            "<1.0.1",
+            "<2.0.0",
+        ):
+            self.assertNotIn(marker, exported)
+
+    def test_identity_survives_reordering_and_groups_per_package(self):
+        doc = {
+            "auditReportVersion": 2,
+            "vulnerabilities": {
+                "alpha": {"name": "alpha", "via": [{"source": 111}, {"source": 222}]},
+                "beta": {"name": "beta", "via": [{"source": 111}, "alpha"]},
+            },
+        }
+        first = self.scan(doc)
+        self.assertEqual(len(first["findings"]), 3)
+        ids = {(f["rule"], f["component"]): f["id"] for f in first["findings"]}
+        self.assertNotEqual(ids[("111", "npm:alpha")], ids[("111", "npm:beta")])
+        reordered = {
+            "auditReportVersion": 2,
+            "vulnerabilities": {
+                "beta": {"name": "beta", "via": ["alpha", {"source": 111}]},
+                "alpha": {"name": "alpha", "via": [{"source": 222}, {"source": 111}]},
+            },
+        }
+        self.assertEqual(
+            {f["id"] for f in self.scan(reordered)["findings"]},
+            {f["id"] for f in first["findings"]},
+        )
+        duplicated = {
+            "auditReportVersion": 2,
+            "vulnerabilities": {
+                "alpha": {"name": "alpha", "via": [{"source": 111}, {"source": 111}]},
+            },
+        }
+        merged = self.scan(duplicated)
+        self.assertEqual(len(merged["findings"]), 1)
+        self.assertEqual(
+            sorted(e["pointer"] for e in merged["findings"][0]["evidence"]),
+            ["/vulnerabilities/alpha/via/0", "/vulnerabilities/alpha/via/1"],
+        )
+
+    def test_clean_and_transitive_only_reports(self):
+        self.assertEqual(self.scan({"auditReportVersion": 2, "vulnerabilities": {}})["findings"], [])
+        transitive = self.scan({"vulnerabilities": {"wrapper": {"via": ["inner-pkg"]}}})
+        self.assertEqual(transitive["findings"], [])
+        self.assertNotIn("inner-pkg", json.dumps(transitive))
+
+    def test_malformed_input_is_rejected(self):
+        bad = [
+            b"[]",
+            b"{}",
+            b'{"auditReportVersion": 1, "vulnerabilities": {}}',
+            b'{"auditReportVersion": true, "vulnerabilities": {}}',
+            b'{"auditReportVersion": "2", "vulnerabilities": {}}',
+            b'{"vulnerabilities": []}',
+            b'{"vulnerabilities": {"bad pkg": {"via": []}}}',
+            b'{"vulnerabilities": {"alpha": []}}',
+            b'{"vulnerabilities": {"alpha": {"name": "beta", "via": []}}}',
+            b'{"vulnerabilities": {"alpha": {}}}',
+            b'{"vulnerabilities": {"alpha": {"via": "beta"}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [""]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [123]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [{}]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [{"source": true}]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [{"source": -1}]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [{"source": "bad id"}]}}}',
+            b'{"vulnerabilities": {"alpha": {"via": [{"source": 1.5}]}}}',
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                finding.scan("npm-audit", raw)
+
+    def test_assess_registers_npm_audit_as_unrated(self):
+        self.assertIn("npm-audit", assess.SCANNERS)
+        raw = (EXPORTS / "npm-audit.json").read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "package.json").write_text("{}\n", encoding="utf-8")
+            report = assess.assess(temp, name="demo", scanner_exports=[("npm-audit", raw)])
+        rows = [f for f in report["findings"] if f["analyzer"] == "scan:npm-audit"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["severity"], "unrated")
+            self.assertEqual(row["category"], "scanner-npm-audit")
+            self.assertIsNone(row["path"])
+        runs = [a for a in report["analyzers"] if a["analyzer"] == "scan:npm-audit"]
         self.assertEqual(len(runs), 1)
         self.assertTrue(runs[0]["complete"])
         self.assertEqual(runs[0]["input_sha256"], hashlib.sha256(raw).hexdigest())

@@ -1,0 +1,67 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "demo-pkg": {
+      "name": "demo-pkg",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1098765,
+          "name": "demo-pkg",
+          "dependency": "demo-pkg",
+          "title": "Synthetic advisory prose. fixture-value-never-export",
+          "url": "https://example.invalid/advisories/fixture-value-never-export",
+          "severity": "high",
+          "cwe": ["CWE-000"],
+          "range": "<1.0.1"
+        },
+        "transitive-helper"
+      ],
+      "effects": [],
+      "range": "<1.0.1",
+      "nodes": ["node_modules/demo-pkg"],
+      "fixAvailable": true
+    },
+    "@scope/demo-lib": {
+      "name": "@scope/demo-lib",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": "GHSA-0000-0000-0001",
+          "name": "@scope/demo-lib",
+          "dependency": "@scope/demo-lib",
+          "title": "Synthetic scoped advisory. fixture-value-never-export",
+          "url": "https://example.invalid/advisories/GHSA-0000-0000-0001",
+          "severity": "moderate",
+          "range": "<2.0.0"
+        }
+      ],
+      "effects": ["demo-pkg"],
+      "range": "<2.0.0",
+      "nodes": ["node_modules/@scope/demo-lib"],
+      "fixAvailable": false
+    },
+    "transitive-helper": {
+      "name": "transitive-helper",
+      "severity": "low",
+      "isDirect": false,
+      "via": ["@scope/demo-lib"],
+      "effects": ["demo-pkg"],
+      "range": "*",
+      "nodes": ["node_modules/transitive-helper"],
+      "fixAvailable": false
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 1,
+      "high": 1,
+      "critical": 0,
+      "total": 3
+    }
+  }
+}

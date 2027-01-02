@@ -2,7 +2,7 @@
 
 ## Collect and normalize
 
-Use a previously generated JSON report from Checkov, Gitleaks, OSV-Scanner, or pip-audit. Place it in a private evidence folder. Use the same scanner version, profile, and review scope for before and after exports.
+Use a previously generated JSON report from Checkov, Gitleaks, OSV-Scanner, pip-audit, or npm-audit. Place it in a private evidence folder. Use the same scanner version, profile, and review scope for before and after exports.
 
 ```sh
 python3 -m open_security_agent scan checkov checkov.json --scope examples/scanner-exports
@@ -15,6 +15,12 @@ python3 -m open_security_agent replay-demo
 Each finding contains an ID, scanner and rule, optional relative location, optional package component, an `unresolved` state, and one or more evidence references. An evidence reference consists of an RFC 6901 JSON pointer and SHA-256 of the unmodified export. The ID is deterministic for a source location, rule, and component. Duplicate observations for that identity preserve all input pointers. The ID never depends on the position of an entry in the export, so removing or reordering other entries does not change it. A location the toolkit does not echo back, such as an absolute or non-ASCII path, is represented in the ID by a digest of the reported string and the `path` field stays `null`. Observations with no location at all share one ID per rule and component and keep every pointer as evidence. A line move can produce a new ID. Cross-scanner findings remain separate until a reviewer establishes that they refer to the same property.
 
 Normalized output intentionally omits raw matches, token values, messages, snippets, and source contents. Identifier fields can still disclose internal paths or package names. Keep original reports and any sensitive normalized output private.
+
+### npm-audit exports
+
+`scan npm-audit report.json` normalizes the v2 JSON report format of `npm audit --json` without running `npm`. The top-level document must be a JSON object with a `vulnerabilities` object; if `auditReportVersion` is present, it must be integer `2`. Each package key must be a valid scanner identifier; if `name` is present inside the entry, it must match the key. Each entry must include a `via` array containing either nonempty strings (transitive dependency references, intentionally skipped and never echoed) or advisory objects with a `source` identifier (nonnegative integer or valid string identifier).
+
+Each advisory keeps only its `source` as the rule and the package name as `npm:<package>`, with RFC 6901 JSON pointer `/vulnerabilities/<escaped-package>/via/<j>` (`~` escaped as `~0` and `/` escaped as `~1`, e.g., `@scope~1demo-lib`) and the SHA-256 of the unmodified export. Grouping is per package, with no path, line, or location surrogate. `title`, `url`, `severity`, `cwe`, `range`, `nodes`, `effects`, `fixAvailable`, and `metadata` are never imported or echoed. Missing, non-object, non-array, empty-string `via`, mismatched `name`, unsupported `auditReportVersion`, or invalid `source` values raise `ValueError` and are never treated as clean.
 
 ### pip-audit exports
 

@@ -53,6 +53,13 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             pip_normalized = getattr(pip_imported, "structured_content", getattr(pip_imported, "structuredContent", None))
             self.assertEqual(len(pip_normalized["findings"]), 2)
             self.assertEqual(pip_normalized["findings"][0]["component"], "PyPI:demo-package")
+            npm_raw = (ROOT / "examples/scanner-exports/npm-audit.json").read_text()
+            npm_imported = await client.call_tool("scan", {"tool": "npm-audit", "report_json": npm_raw})
+            self.assertFalse(getattr(npm_imported, "is_error", getattr(npm_imported, "isError", None)))
+            self.assertNotIn("fixture-value-never-export", str(npm_imported.content))
+            npm_normalized = getattr(npm_imported, "structured_content", getattr(npm_imported, "structuredContent", None))
+            self.assertEqual(len(npm_normalized["findings"]), 2)
+            self.assertEqual({f["component"] for f in npm_normalized["findings"]}, {"npm:demo-pkg", "npm:@scope/demo-lib"})
             manifests = {stage + "_json": (ROOT / "examples" / stage / "pod.json").read_text()
                          for stage in ("before", "after")}
             retest = await client.call_tool("retest_manifests", manifests)
