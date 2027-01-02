@@ -14,7 +14,7 @@ EXPORTS = Path(__file__).resolve().parents[1] / "examples/scanner-exports"
 
 class FindingTest(unittest.TestCase):
     def test_supported_exports_and_sarif(self):
-        expected = {"checkov": 2, "gitleaks": 1, "osv": 1, "pip-audit": 2}
+        expected = {"cargo-audit": 2, "checkov": 2, "gitleaks": 1, "osv": 1, "pip-audit": 2}
         for tool, count in expected.items():
             with self.subTest(tool=tool):
                 raw = (EXPORTS / f"{tool}.json").read_bytes()
@@ -196,3 +196,78 @@ class PipAuditTest(unittest.TestCase):
         self.assertEqual(len(runs), 1)
         self.assertTrue(runs[0]["complete"])
         self.assertEqual(runs[0]["input_sha256"], hashlib.sha256(raw).hexdigest())
+
+
+class CargoAuditTest(unittest.TestCase):
+    """cargo-audit JSON exports: crate advisories with no source location."""
+
+    @staticmethod
+    def vuln(advisory, crate, version="1.0.0"):
+        return {"advisory": {"id": advisory}, "package": {"name": crate, "version": version}}
+
+    def scan(self, *listed):
+        doc = {"vulnerabilities": {"found": bool(listed), "count": len(listed), "list": list(listed)}}
+        return finding.scan("cargo-audit", json.dumps(doc).encode())
+
+    def test_fixture_keeps_only_advisory_and_crate(self):
+        raw = (EXPORTS / "cargo-audit.json").read_bytes()
+        report = finding.scan("cargo-audit", raw)
+        rows = {f["rule"]: f for f in report["findings"]}
+        self.assertEqual(set(rows), {"RUSTSEC-EXAMPLE-0001", "RUSTSEC-EXAMPLE-0002"})
+        first = rows["RUSTSEC-EXAMPLE-0001"]
+        self.assertEqual(first["component"], "Cargo:demo-crate")
+        self.assertIsNone(first["path"])
+        self.assertIsNone(first["line"])
+        self.assertEqual(first["evidence"], [{"pointer": "/vulnerabilities/list/0",
+                                              "sha256": hashlib.sha256(raw).hexdigest()}])
+        self.assertTrue(all("locations" not in r for r in finding.sarif(report)["runs"][0]["results"]))
+        exported = json.dumps(report)
+        # Warnings are not vulnerabilities, so the unmaintained crate must not appear either.
+        for marker in ("fixture-value-never-export", "CVE-EXAMPLE-0001", "1.0.0", "2.3.4", "warned-crate"):
+            self.assertNotIn(marker, exported)
+
+    def test_identity_survives_reordering_and_groups_per_crate(self):
+        first = self.scan(self.vuln("VULN-A", "alpha"), self.vuln("VULN-A", "beta"), self.vuln("VULN-B", "alpha"))
+        self.assertEqual(len(first["findings"]), 3)
+        moved = self.scan(self.vuln("VULN-B", "alpha"), self.vuln("VULN-A", "beta", "9.9.9"), self.vuln("VULN-A", "alpha"))
+        self.assertEqual({f["id"] for f in moved["findings"]}, {f["id"] for f in first["findings"]})
+        # A lockfile can hold two versions of one crate: one finding, both pointers.
+        merged = self.scan(self.vuln("VULN-A", "alpha", "0.1.0"), self.vuln("VULN-A", "alpha", "0.2.0"))
+        self.assertEqual(len(merged["findings"]), 1)
+        self.assertEqual([e["pointer"] for e in merged["findings"][0]["evidence"]],
+                         ["/vulnerabilities/list/0", "/vulnerabilities/list/1"])
+
+    def test_empty_list_has_no_findings(self):
+        self.assertEqual(self.scan()["findings"], [])
+
+    def test_malformed_input_is_rejected(self):
+        good = self.vuln("VULN-A", "alpha")
+        bad = [
+            [], {}, {"vulnerabilities": []}, {"vulnerabilities": {}},
+            {"vulnerabilities": {"found": False, "count": 0}},  # a missing list is not clean
+            {"vulnerabilities": {"found": False, "count": 0, "list": {}}},
+            {"vulnerabilities": {"count": 0, "list": []}},
+            {"vulnerabilities": {"found": True, "count": 0, "list": []}},
+            {"vulnerabilities": {"found": False, "count": 1, "list": [good]}},
+            {"vulnerabilities": {"found": False, "list": []}},
+            {"vulnerabilities": {"found": False, "count": False, "list": []}},
+            {"vulnerabilities": {"found": True, "count": 2, "list": [good]}},
+        ]
+        entries = ["VULN-A", {}, {"advisory": {"id": "VULN-A"}}, {"package": good["package"]},
+                   {**good, "advisory": "VULN-A"}, {**good, "advisory": {}}, self.vuln(7, "alpha"),
+                   self.vuln("bad id", "alpha"), {**good, "package": "alpha"}, self.vuln("VULN-A", 7),
+                   self.vuln("VULN-A", "bad name"), self.vuln("VULN-A", "a" * 201),
+                   self.vuln("VULN-A", "alpha", ""), self.vuln("VULN-A", "alpha", None)]
+        bad += [{"vulnerabilities": {"found": True, "count": 1, "list": [entry]}} for entry in entries]
+        for doc in bad:
+            with self.subTest(doc=doc), self.assertRaises(ValueError):
+                finding.scan("cargo-audit", json.dumps(doc).encode())
+
+    def test_assess_registers_cargo_audit_as_unrated(self):
+        raw = (EXPORTS / "cargo-audit.json").read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "ok.py").write_text("x = 1\n", encoding="utf-8")
+            report = assess.assess(temp, name="demo", scanner_exports=[("cargo-audit", raw)])
+        rows = [f for f in report["findings"] if f["analyzer"] == "scan:cargo-audit"]
+        self.assertEqual({row["detail"]["component"] for row in rows}, {"Cargo:demo-crate", "Cargo:other-crate"})
+        self.assertTrue(all(row["severity"] == "unrated" and row["path"] is None for row in rows))
