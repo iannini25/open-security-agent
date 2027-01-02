@@ -5,6 +5,7 @@
 ### Added
 
 - `dockerfile` flags `sudo` called by a final-stage `RUN` instruction (`sudo-in-run`, medium, CWE-250), in shell or JSON form. Left in the image, it can raise a compromised process to root. Package names, paths, comments and quoted text that only mention `sudo` are not reported. Heredocs, quoted `sh -c` scripts and anything after a comment or blank line inside a continuation are not checked.
+- `github-actions` lists third-party actions, reusable workflows and `docker://` images that are not pinned to a full commit SHA or digest (`unpinned-action`, low, CWE-829). It is a separate command, so `assess` results do not change.
 
 ## 0.19.0 (2026-12-18)
 
