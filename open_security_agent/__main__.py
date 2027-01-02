@@ -16,7 +16,7 @@ from . import (
 from .inputs import read_bounded, read_scoped
 from .aws import triage_aws
 from .bandit import triage_bandit
-from . import dockerfile
+from . import dockerfile, github_actions
 from .review import PROFILES, audit, audit_cluster, compare, retest_cluster_manifests, retest_manifests
 from .replay import demo as replay_demo
 from .sarif import assessment_to_sarif, triage
@@ -155,6 +155,8 @@ def main():
                        help="also flag a base image pinned by tag instead of @sha256: digest")
     dfile.add_argument("--max-files", type=int, default=dockerfile.MAX_FILES,
                        help="stop a directory scan after this many Dockerfiles")
+    gha = commands.add_parser("github-actions", help="list third-party GitHub Actions not pinned to a full commit SHA")
+    gha.add_argument("--scope", type=Path, required=True)
     crypto = commands.add_parser("crypto-inventory", help="inventory cryptographic algorithms in a file or scoped directory")
     crypto.add_argument("source", nargs="?", help="relative file path inside --scope; omit to scan the whole scoped directory")
     crypto.add_argument("--scope", type=Path, required=True)
@@ -474,6 +476,10 @@ def main():
         else:
             data = dockerfile.analyze(read_scoped(args.scope, args.source, limit=dockerfile.MAX_BYTES),
                                       args.source, image_digests=args.image_digests)
+    elif args.command == "github-actions":
+        data = github_actions.audit_directory(args.scope)
+        if not data["complete"]:
+            print(f"Incomplete review: files not read: {data['files_skipped']}.", file=sys.stderr)
     elif args.command == "crypto-inventory":
         if args.source is None:
             data = crypto_inventory.inventory_directory(
