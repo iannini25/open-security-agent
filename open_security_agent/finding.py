@@ -8,7 +8,7 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_FINDINGS = 20_000
 TOKEN = re.compile(r"[A-Za-z0-9_.:@/+~-]{1,200}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOLS = {"checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "semgrep", "trivy"}
+TOOLS = {"cargo-audit", "checkov", "gitleaks", "kubescape", "nuclei", "osv", "pip-audit", "semgrep", "trivy"}
 # Route groups, scoped packages and generated names are common in real repositories.
 PATH_PART = re.compile(r"[A-Za-z0-9_. ()\[\]@+,=~-]+")
 CHECKOV_SUMMARY = {"passed", "failed", "skipped", "parsing_errors", "resource_count", "checkov_version"}
@@ -169,6 +169,25 @@ def observations(tool, data):
                 vuln = object_at(raw_vuln)
                 # The component matches the OSV-Scanner PyPI convention; there is no source location.
                 yield token(vuln.get("id")), None, None, None, f"PyPI:{name}", f"/dependencies/{i}/vulns/{j}"
+    elif tool == "cargo-audit":
+        # `cargo audit --json`: only the advisory id and crate name are kept. The version type is
+        # checked but its text is never echoed; advisory prose, aliases, affected functions, the
+        # `warnings` map and all other fields are ignored.
+        vulnerabilities = object_at(object_at(data).get("vulnerabilities"))
+        listed = array_at(vulnerabilities.get("list"))
+        # cargo-audit derives both fields from the list, so a mismatch means an edited or cut report.
+        if vulnerabilities.get("found") is not bool(listed):
+            raise ValueError("Vulnerability flag does not match the list")
+        if type(vulnerabilities.get("count")) is not int or vulnerabilities["count"] != len(listed):
+            raise ValueError("Vulnerability count does not match the list")
+        for i, raw_vuln in enumerate(listed):
+            vuln = object_at(raw_vuln)
+            package = object_at(vuln.get("package"))
+            version = package.get("version")
+            if not isinstance(version, str) or not version:
+                raise ValueError("Invalid package version")
+            advisory = token(object_at(vuln.get("advisory")).get("id"))
+            yield advisory, None, None, None, f"Cargo:{token(package.get('name'))}", f"/vulnerabilities/list/{i}"
     else:
         for i, raw in enumerate(array_at(object_at(data).get("results"))):
             result = object_at(raw)

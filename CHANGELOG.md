@@ -4,6 +4,7 @@
 
 ### Added
 
+- `scan cargo-audit` and `assess --scanner cargo-audit=report.json` import `cargo audit --json` reports. Only the advisory ID and crate name are kept (`Cargo:<crate>`), and a report whose `found` or `count` does not match its list is rejected. The `warnings` map is not imported.
 - `dockerfile` flags `sudo` called by a final-stage `RUN` instruction (`sudo-in-run`, medium, CWE-250), in shell or JSON form. Left in the image, it can raise a compromised process to root. Package names, paths, comments and quoted text that only mention `sudo` are not reported. Heredocs, quoted `sh -c` scripts and anything after a comment or blank line inside a continuation are not checked.
 
 ## 0.19.0 (2026-12-18)

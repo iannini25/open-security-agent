@@ -2,7 +2,7 @@
 
 ## Collect and normalize
 
-Use a previously generated JSON report from Checkov, Gitleaks, OSV-Scanner, or pip-audit. Place it in a private evidence folder. Use the same scanner version, profile, and review scope for before and after exports.
+Use a previously generated JSON report from cargo-audit, Checkov, Gitleaks, OSV-Scanner, or pip-audit. Place it in a private evidence folder. Use the same scanner version, profile, and review scope for before and after exports.
 
 ```sh
 python3 -m open_security_agent scan checkov checkov.json --scope examples/scanner-exports
@@ -21,6 +21,12 @@ Normalized output intentionally omits raw matches, token values, messages, snipp
 `scan pip-audit report.json` normalizes the JSON formatter output of [pip-audit](https://github.com/pypa/pip-audit) (`pip-audit -f json`) without running it. The report must be an object with a `dependencies` array. Each entry is either an audited dependency — a `name`, a `version` (a required nonempty string), and a `vulns` array — or a skipped dependency with a string `skip_reason` and no `version` or `vulns`. Skipped entries are left out intentionally and the reason is never echoed; a skipped entry does not imply the absence of vulnerabilities. An audited entry with a missing, empty, or non-string `version`, or a missing or non-array `vulns`, is malformed and rejected, never treated as clean.
 
 A vulnerability keeps only its `id` as the rule and the package name as the component, written `PyPI:<name>` to match the OSV-Scanner PyPI convention, with the evidence pointer `/dependencies/<i>/vulns/<j>` and the SHA-256 of the unmodified export. Grouping is per package: one finding ID per advisory ID and package name, so repeated observations of the same advisory on one package merge into one finding that keeps every pointer, while the same advisory on a different package is a separate finding. There is no path, line, or location surrogate — pip-audit reports package advisories, not source locations. `fix_versions`, `aliases`, `description`, and the top-level `fixes` list are never imported or echoed, and no version or severity is invented. The public formatter always emits a `version` for a resolved dependency, so it is required to be a nonempty string; any nonempty string is accepted without a format regex, so valid PEP 440 versions (epochs, pre-releases, local labels) are never restricted. The version text is never echoed and is not part of the finding identity.
+
+### cargo-audit exports
+
+`scan cargo-audit report.json` normalizes the output of [cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit) (`cargo audit --json`) without running it. The report must have a `vulnerabilities` object with a `list` array, and its `found` and `count` fields must match that list. Each entry needs an `advisory` with an `id` and a `package` with a `name` and a nonempty string `version`. Anything else is malformed and rejected, never treated as clean.
+
+A vulnerability keeps only the advisory ID as the rule and the crate name as the component, written `Cargo:<crate>`, with the evidence pointer `/vulnerabilities/list/<i>` and the SHA-256 of the unmodified export. One advisory on one crate is one finding, also when the lockfile holds several versions of the crate, and it keeps every pointer. Titles, descriptions, aliases and versions are never echoed, and no severity is invented. The `warnings` map (unmaintained, unsound or yanked crates) is not imported, so a report without findings can still contain warnings.
 
 ## Run Gitleaks locally
 
@@ -51,4 +57,4 @@ The MCP server accepts JSON strings for `scan`, `verify`, `compare`, and `retest
 
 Use [.github/actions/normalize-evidence](../.github/actions/normalize-evidence/action.yml) after a trusted stage provides a report. The [PR workflow](../.github/workflows/evidence.yml) runs against checked-in synthetic examples with read-only repository permissions. Keep real scanner execution, secret handling and artifact retention under the owning team's workflow.
 
-[Checkov](https://github.com/bridgecrewio/checkov) · [Gitleaks](https://github.com/gitleaks/gitleaks) · [OSV-Scanner](https://github.com/google/osv-scanner) · [pip-audit](https://github.com/pypa/pip-audit) · [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+[cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit) · [Checkov](https://github.com/bridgecrewio/checkov) · [Gitleaks](https://github.com/gitleaks/gitleaks) · [OSV-Scanner](https://github.com/google/osv-scanner) · [pip-audit](https://github.com/pypa/pip-audit) · [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)

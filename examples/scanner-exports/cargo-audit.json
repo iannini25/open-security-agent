@@ -1,0 +1,96 @@
+{
+  "database": {
+    "advisory-count": 2,
+    "last-commit": null,
+    "last-updated": null
+  },
+  "lockfile": {
+    "dependency-count": 3
+  },
+  "settings": {
+    "target_arch": [],
+    "target_os": [],
+    "severity": null,
+    "ignore": [],
+    "informational_warnings": [
+      "unmaintained"
+    ]
+  },
+  "vulnerabilities": {
+    "found": true,
+    "count": 2,
+    "list": [
+      {
+        "advisory": {
+          "id": "RUSTSEC-EXAMPLE-0001",
+          "package": "demo-crate",
+          "title": "Synthetic advisory for parser tests only. fixture-value-never-export",
+          "description": "fixture-value-never-export",
+          "date": "2020-01-01",
+          "aliases": [
+            "CVE-EXAMPLE-0001"
+          ],
+          "url": null
+        },
+        "versions": {
+          "patched": [
+            ">=1.0.1"
+          ],
+          "unaffected": []
+        },
+        "affected": null,
+        "package": {
+          "name": "demo-crate",
+          "version": "1.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": null,
+          "dependencies": []
+        }
+      },
+      {
+        "advisory": {
+          "id": "RUSTSEC-EXAMPLE-0002",
+          "package": "other-crate",
+          "title": "Synthetic advisory for parser tests only. fixture-value-never-export",
+          "description": "fixture-value-never-export",
+          "date": "2020-01-01",
+          "aliases": [
+            "CVE-EXAMPLE-0001"
+          ],
+          "url": null
+        },
+        "versions": {
+          "patched": [
+            ">=1.0.1"
+          ],
+          "unaffected": []
+        },
+        "affected": null,
+        "package": {
+          "name": "other-crate",
+          "version": "2.3.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": null,
+          "dependencies": []
+        }
+      }
+    ]
+  },
+  "warnings": {
+    "unmaintained": [
+      {
+        "kind": "unmaintained",
+        "package": {
+          "name": "warned-crate",
+          "version": "0.1.0"
+        },
+        "advisory": {
+          "id": "RUSTSEC-EXAMPLE-0003",
+          "package": "warned-crate",
+          "title": "fixture-value-never-export"
+        },
+        "versions": null
+      }
+    ]
+  }
+}
